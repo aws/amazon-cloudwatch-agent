@@ -193,6 +193,40 @@ func TestCompressedFile(t *testing.T) {
 	assert.True(t, compressed, "This should be a compressed file.")
 }
 
+func TestCompressedFileBuiltInSuffixes(t *testing.T) {
+	for _, suffix := range []string{".tar", ".zst", ".gz", ".zip", ".bz2", ".rar"} {
+		assert.True(t, isCompressedFile("/tmp/logfile.log"+suffix), suffix)
+	}
+	for _, name := range []string{"/tmp/logfile.log", "/tmp/logfile.log.GZ", "/tmp/logfile.gz.log", "/tmp/logfile"} {
+		assert.False(t, isCompressedFile(name), name)
+	}
+}
+
+func TestRegisterCompressedSuffix(t *testing.T) {
+	t.Cleanup(func() {
+		delete(compressedSuffixes, ".foo")
+		delete(compressedSuffixes, ".bar")
+	})
+
+	assert.False(t, isCompressedFile("/tmp/logfile.log.foo"))
+	RegisterCompressedSuffix(".foo")
+	assert.True(t, isCompressedFile("/tmp/logfile.log.foo"))
+	assert.True(t, isCompressedFile("/tmp/logfile.2024-01-01-00.foo"))
+	assert.True(t, isCompressedFile("/tmp/logfile.2024-01-01-00.baz.foo"))
+	assert.False(t, isCompressedFile("/tmp/logfile.log.baz"))
+	assert.True(t, isCompressedFile("/tmp/logfile.log.gz"))
+
+	RegisterCompressedSuffix(".BAR")
+	assert.True(t, isCompressedFile("/tmp/logfile.log.bar"))
+}
+
+func TestRegisterCompressedSuffixInvalid(t *testing.T) {
+	for _, suffix := range []string{"", ".", "foo", "FOO", ".baz.foo", "a/b", ".a/b", "foo."} {
+		assert.Panics(t, func() { RegisterCompressedSuffix(suffix) }, suffix)
+	}
+	assert.Len(t, compressedSuffixes, 6)
+}
+
 func TestMultipleFilesForSameConfig(t *testing.T) {
 	multilineWaitPeriod = 10 * time.Millisecond
 

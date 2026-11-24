@@ -396,21 +396,29 @@ func (t *LogFile) cleanUpStoppedTailerSrc() {
 	}
 }
 
-// Compressed file should be skipped.
-// This func is to determine whether the file is compressed or not based on the file name suffix.
-func isCompressedFile(filename string) bool {
-	suffix := filepath.Ext(filename)
-	switch suffix {
-	case
-		".tar",
-		".zst",
-		".gz",
-		".zip",
-		".bz2",
-		".rar":
-		return true
+// compressedSuffixes are file name extensions of compressed files, which are skipped.
+var compressedSuffixes = map[string]struct{}{
+	".tar": {},
+	".zst": {},
+	".gz":  {},
+	".zip": {},
+	".bz2": {},
+	".rar": {},
+}
+
+// RegisterCompressedSuffix adds a single file extension, such as ".xz", to the compressed suffixes.
+func RegisterCompressedSuffix(suffix string) {
+	suffix = strings.ToLower(suffix)
+	if len(suffix) < 2 || filepath.Ext(suffix) != suffix {
+		panic(fmt.Sprintf("logfile: invalid compressed file suffix %q", suffix))
 	}
-	return false
+	compressedSuffixes[suffix] = struct{}{}
+}
+
+// isCompressedFile reports whether the file name has a compressed file suffix.
+func isCompressedFile(filename string) bool {
+	_, ok := compressedSuffixes[filepath.Ext(filename)]
+	return ok
 }
 
 func generateLogGroupName(fileName string) string {
