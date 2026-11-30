@@ -255,8 +255,8 @@ github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/awsefare
 github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/awsefareceiver v0.0.0-20261126132030-1aa174f2fbd9/go.mod h1:2wKRT7+akWm7mFcaKGTgY5zM/SThPoKA4SO9DFxi1VM=
 github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/awsekshyperpodreceiver v0.0.0-20261126132030-1aa174f2fbd9 h1:D6t2jbXSaPqL56yflkMB0th3xxk3l8IcgZX3Qfzzw6U=
 github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/awsekshyperpodreceiver v0.0.0-20261126132030-1aa174f2fbd9/go.mod h1:BSS/KEdJyvfUydQ0ztCtf6LS6vJ5pLNdZT7O0cFOR0k=
-github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/postgresqlreceiver v0.0.0-20261130090615-1435c95985c6 h1:Ex5zQYsAlODKuOQDubVET4n7uX5020fEZkdx/0OHlJ0=
-github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/postgresqlreceiver v0.0.0-20261130090615-1435c95985c6/go.mod h1:e5ery0mehA4KBPyp5ohnRokC9TILSHD5/gX3Y1Phg6E=
+github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/postgresqlreceiver v0.0.0-20261130141811-6f56c0e04f62 h1:5Ws6L41HrXi/lVzTllQSRkrn1xpfmFca18PHBq2l5uY=
+github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/postgresqlreceiver v0.0.0-20261130141811-6f56c0e04f62/go.mod h1:e5ery0mehA4KBPyp5ohnRokC9TILSHD5/gX3Y1Phg6E=
 github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/prometheusreceiver v0.0.0-20261126132030-1aa174f2fbd9 h1:QFPKg1tp5jaMzZyVGC4ZrlnAfurJ+q9zBl6r7vvAtPE=
 github.com/amazon-contributing/opentelemetry-collector-contrib/receiver/prometheusreceiver v0.0.0-20261126132030-1aa174f2fbd9/go.mod h1:25HhvIv8afbVqpn/7RcOauJg5qIjHiZRDhmdLUEH0rg=
 github.com/amir/raidman v0.0.0-20170415203553-1ccc43bfb9c9 h1:FXrPTd8Rdlc94dKccl7KPmdmIbVh/OjelJ8/vgMRzcQ=
