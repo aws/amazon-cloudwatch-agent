@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -103,6 +104,27 @@ var fStartUpErrorFile = flag.String("startup-error-file", "", "file to touch if 
 
 var stop chan struct{}
 
+// windowsServiceMode is set when the agent runs under the Windows service
+// controller. Stop and shutdown then come only from the service controller, so
+// console control events (logoff, shutdown) mapped to signals are not handled.
+var windowsServiceMode bool
+
+// serviceStopTimeout bounds how long Stop waits for the agent to finish. It is
+// kept under the default 5s WaitToKillServiceTimeout on EC2 Windows AMIs.
+const serviceStopTimeout = 4 * time.Second
+
+func stopSignals(serviceMode bool) []os.Signal {
+	if serviceMode {
+		// Not SIGTERM/SIGINT: Go maps console events (logoff, close, shutdown)
+		// to them and blocks the console handler while subscribed, which delays
+		// OS shutdown. Stops come from the service controller instead. SIGHUP is
+		// never delivered on Windows; it keeps signal.Notify from receiving an
+		// empty list, which would subscribe to every signal.
+		return []os.Signal{syscall.SIGHUP}
+	}
+	return []os.Signal{os.Interrupt, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT}
+}
+
 func reloadLoop(
 	stop chan struct{},
 	inputFilters []string,
@@ -117,9 +139,8 @@ func reloadLoop(
 
 		ctx, cancel := context.WithCancel(context.Background())
 
-		signals := make(chan os.Signal)
-		signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
-			syscall.SIGTERM, syscall.SIGINT)
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, stopSignals(windowsServiceMode)...)
 		go func() {
 			select {
 			case sig := <-signals:
@@ -184,7 +205,9 @@ func reloadLoop(
 		}
 
 		err := runAgent(ctx, inputFilters, outputFilters)
-		if err != nil && err != context.Canceled {
+		if err != nil && ctx.Err() != nil {
+			log.Printf("W! Error during agent shutdown: %v", err)
+		} else if isFatalRunError(err) {
 			if *fStartUpErrorFile != "" {
 				f, err := os.OpenFile(*fStartUpErrorFile, os.O_CREATE|os.O_WRONLY, 0644)
 				if err != nil {
@@ -196,6 +219,12 @@ func reloadLoop(
 			log.Fatalf("E! Error running agent: %v", err)
 		}
 	}
+}
+
+// isFatalRunError reports whether an error from runAgent should stop the process
+// when no stop was requested.
+func isFatalRunError(err error) bool {
+	return err != nil && !errors.Is(err, context.Canceled)
 }
 
 func getEnvConfigPath(configPath, envConfigPath string) (string, error) {
@@ -380,6 +409,9 @@ func runAgent(ctx context.Context,
 	}
 	e = append(e, collectorFeatureGateArgs(featuregate.GlobalRegistry())...)
 	cmd.SetArgs(e)
+	if windowsServiceMode {
+		return cmd.ExecuteContext(ctx)
+	}
 	return cmd.Execute()
 }
 
@@ -395,7 +427,8 @@ func getCollectorParams(factories otelcol.Factories, providerSettings otelcol.Co
 			Description: "CloudWatch Agent",
 			Version:     version.Number(),
 		},
-		LoggingOptions: loggingOptions,
+		LoggingOptions:          loggingOptions,
+		DisableGracefulShutdown: windowsServiceMode,
 	}
 }
 
@@ -426,24 +459,53 @@ type program struct {
 	outputFilters     []string
 	aggregatorFilters []string
 	processorFilters  []string
+
+	// Overridable in tests.
+	runLoop     func(stop chan struct{})
+	exit        func(code int)
+	stopTimeout time.Duration
+
+	stop     chan struct{}
+	done     chan struct{}
+	stopping atomic.Bool
 }
 
 func (p *program) Start(_ service.Service) error {
+	p.stop = make(chan struct{})
+	p.done = make(chan struct{})
 	go p.run()
 	return nil
 }
+
 func (p *program) run() {
-	stop = make(chan struct{})
-	reloadLoop(
-		stop,
-		p.inputFilters,
-		p.outputFilters,
-		p.aggregatorFilters,
-		p.processorFilters,
-	)
+	defer close(p.done)
+	if p.runLoop != nil {
+		p.runLoop(p.stop)
+	} else {
+		reloadLoop(p.stop, p.inputFilters, p.outputFilters, p.aggregatorFilters, p.processorFilters)
+	}
+	if !p.stopping.Load() {
+		log.Println("E! Agent stopped without a stop request from the service controller")
+		if p.exit != nil {
+			p.exit(1)
+		} else {
+			os.Exit(1)
+		}
+	}
 }
+
 func (p *program) Stop(_ service.Service) error {
-	close(stop)
+	p.stopping.Store(true)
+	close(p.stop)
+	timeout := p.stopTimeout
+	if timeout == 0 {
+		timeout = serviceStopTimeout
+	}
+	select {
+	case <-p.done:
+	case <-time.After(timeout):
+		log.Printf("W! Agent did not stop within %v", timeout)
+	}
 	return nil
 }
 
@@ -637,6 +699,7 @@ func main() {
 			os.Exit(0)
 		} else {
 			// When in service mode, register eventlog target and setup default logging to eventlog
+			windowsServiceMode = true
 			e := RegisterEventLogger()
 			if e != nil {
 				log.Println("E! Cannot register event log " + e.Error())
