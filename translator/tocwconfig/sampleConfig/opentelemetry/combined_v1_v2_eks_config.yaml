@@ -332,6 +332,8 @@ exporters:
         auth:
             authenticator: agenthealth/opentelemetry_logs
         compression: gzip
+        compression_params:
+            level: 4
         encoding: proto
         force_attempt_http2: true
         keepalive:
@@ -354,6 +356,8 @@ exporters:
         auth:
             authenticator: agenthealth/opentelemetry_metrics
         compression: gzip
+        compression_params:
+            level: 4
         encoding: proto
         force_attempt_http2: true
         keepalive:
@@ -376,6 +380,8 @@ exporters:
         auth:
             authenticator: agenthealth/opentelemetry_profiles
         compression: gzip
+        compression_params:
+            level: 4
         encoding: proto
         force_attempt_http2: true
         keepalive:
@@ -406,6 +412,8 @@ exporters:
         auth:
             authenticator: agenthealth/opentelemetry_traces
         compression: gzip
+        compression_params:
+            level: 4
         encoding: proto
         force_attempt_http2: true
         keepalive:

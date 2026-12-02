@@ -5,6 +5,8 @@ exporters:
         auth:
             authenticator: agenthealth/opentelemetry_logs
         compression: gzip
+        compression_params:
+            level: 4
         encoding: proto
         force_attempt_http2: true
         keepalive:
