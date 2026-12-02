@@ -221,10 +221,11 @@ func TestRegisterCompressedSuffix(t *testing.T) {
 }
 
 func TestRegisterCompressedSuffixInvalid(t *testing.T) {
+	n := len(compressedSuffixes)
 	for _, suffix := range []string{"", ".", "foo", "FOO", ".baz.foo", "a/b", ".a/b", "foo."} {
 		assert.Panics(t, func() { RegisterCompressedSuffix(suffix) }, suffix)
 	}
-	assert.Len(t, compressedSuffixes, 6)
+	assert.Len(t, compressedSuffixes, n)
 }
 
 func TestMultipleFilesForSameConfig(t *testing.T) {
