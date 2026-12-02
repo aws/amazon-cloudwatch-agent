@@ -95,3 +95,39 @@ func TestTranslatorWithRequestQueueSize(t *testing.T) {
 	assert.False(t, q.Batch.HasValue(), "exporter batcher must stay off")
 	assert.NoError(t, otlpCfg.Validate())
 }
+
+func TestTranslatorWithMaxRequestBytes(t *testing.T) {
+	tr := NewTranslatorWithName("logs", EndpointConfig{
+		LogsEndpoint: "https://logs.us-west-2.amazonaws.com/v1/logs",
+	}, WithMaxRequestBytes(614400))
+
+	cfg, err := tr.Translate(nil)
+	require.NoError(t, err)
+
+	otlpCfg := cfg.(*otlphttpexporter.Config)
+	require.True(t, otlpCfg.QueueConfig.HasValue(), "explicit sending_queue expected for a byte split")
+	q := otlpCfg.QueueConfig.Get()
+	assert.EqualValues(t, 1000, q.QueueSize, "queue keeps the factory default size")
+	assert.Equal(t, "requests", q.Sizer.String())
+	assert.False(t, q.BlockOnOverflow)
+	require.True(t, q.Batch.HasValue(), "byte split needs the exporter batcher")
+	b := q.Batch.Get()
+	assert.Equal(t, "bytes", b.Sizer.String())
+	assert.EqualValues(t, 0, b.MinSize, "min_size 0 splits without merging requests")
+	assert.EqualValues(t, 614400, b.MaxSize)
+	assert.NoError(t, otlpCfg.Validate())
+}
+
+func TestTranslatorWithRequestQueueSizeAndMaxRequestBytes(t *testing.T) {
+	tr := NewTranslatorWithName("traces", EndpointConfig{
+		TracesEndpoint: "https://xray.us-west-2.amazonaws.com/v1/traces",
+	}, WithRequestQueueSize(100), WithMaxRequestBytes(4194304))
+
+	cfg, err := tr.Translate(nil)
+	require.NoError(t, err)
+
+	q := cfg.(*otlphttpexporter.Config).QueueConfig.Get()
+	assert.EqualValues(t, 100, q.QueueSize)
+	require.True(t, q.Batch.HasValue())
+	assert.EqualValues(t, 4194304, q.Batch.Get().MaxSize)
+}

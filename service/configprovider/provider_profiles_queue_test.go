@@ -22,7 +22,8 @@ import (
 )
 
 // End-to-end: a config written via ConfigToYamlFile (which strips the null
-// batch) resolves with the profiles queue bounded and the batcher off.
+// batch) resolves with the profiles queue bounded and the batcher off, and
+// with the logs and traces requests split by bytes.
 func TestProfilesExporterSendingQueueResolved(t *testing.T) {
 	factories, err := defaultcomponents.Factories()
 	require.NoError(t, err)
@@ -55,13 +56,29 @@ func TestProfilesExporterSendingQueueResolved(t *testing.T) {
 	assert.Nil(t, profilesQueue.StorageID, "queue must not use persistent storage")
 	assert.NoError(t, profiles.Validate())
 
-	// Other signals keep the default queue.
-	for _, name := range []string{"metrics", "logs", "traces"} {
+	// Metrics keep the default queue with the batcher off.
+	metricsID := component.MustNewIDWithName("otlp_http", "metrics")
+	metrics, ok := cfg.Exporters[metricsID].(*otlphttpexporter.Config)
+	require.True(t, ok, "metrics exporter missing or wrong type")
+	require.True(t, metrics.QueueConfig.HasValue(), "metrics exporter should keep the default sending_queue")
+	assert.EqualValues(t, 1000, metrics.QueueConfig.Get().QueueSize, "metrics queue should keep the factory default")
+	assert.False(t, metrics.QueueConfig.Get().Batch.HasValue(), "metrics batcher must stay off")
+
+	// Logs and traces split each request by bytes, without merging requests.
+	for name, maxBytes := range map[string]int64{"logs": 614400, "traces": 4194304} {
 		id := component.MustNewIDWithName("otlp_http", name)
-		other, ok := cfg.Exporters[id].(*otlphttpexporter.Config)
+		exp, ok := cfg.Exporters[id].(*otlphttpexporter.Config)
 		require.True(t, ok, "%s exporter missing or wrong type", name)
-		require.True(t, other.QueueConfig.HasValue(), "%s exporter should keep the default sending_queue", name)
-		assert.EqualValues(t, 1000, other.QueueConfig.Get().QueueSize, "%s queue should keep the factory default", name)
-		assert.False(t, other.QueueConfig.Get().Batch.HasValue(), "%s batcher must stay off", name)
+		require.True(t, exp.QueueConfig.HasValue(), "%s exporter should have a sending_queue", name)
+		q := exp.QueueConfig.Get()
+		assert.EqualValues(t, 1000, q.QueueSize, "%s queue should keep the factory default size", name)
+		assert.Equal(t, "requests", q.Sizer.String(), name)
+		assert.False(t, q.BlockOnOverflow, name)
+		require.True(t, q.Batch.HasValue(), "%s exporter should split requests by bytes", name)
+		b := q.Batch.Get()
+		assert.Equal(t, "bytes", b.Sizer.String(), "%s batch sizer must resolve to bytes, not the items default", name)
+		assert.EqualValues(t, 0, b.MinSize, "%s batcher must not merge requests", name)
+		assert.EqualValues(t, maxBytes, b.MaxSize, name)
+		assert.NoError(t, exp.Validate(), name)
 	}
 }
