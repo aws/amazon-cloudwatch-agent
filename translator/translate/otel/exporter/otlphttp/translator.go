@@ -24,6 +24,10 @@ type EndpointConfig struct {
 	ProfilesEndpoint string
 }
 
+// gzipCompressionLevel is below the stdlib default (6): on OTLP export requests
+// level 4 used 0.63-0.88x the gzip CPU of level 6 for 3-8% more compressed bytes.
+const gzipCompressionLevel configcompression.Level = 4
+
 type translator struct {
 	name             string
 	factory          exporter.Factory
@@ -85,6 +89,7 @@ func (t *translator) Translate(_ *confmap.Conf) (component.Config, error) {
 		cfg.ProfilesEndpoint = t.endpoint.ProfilesEndpoint
 	}
 	cfg.ClientConfig.Compression = configcompression.TypeGzip
+	cfg.ClientConfig.CompressionParams = configcompression.CompressionParams{Level: gzipCompressionLevel}
 	if t.authenticator.Type().String() != "" {
 		cfg.ClientConfig.Auth = configoptional.Some(configauth.Config{
 			AuthenticatorID: t.authenticator,
