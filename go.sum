@@ -357,6 +357,8 @@ github.com/aws/aws-sdk-go-v2/service/rds v1.128.0 h1:keaCViwAriS0OADwo19JlyYj69E
 github.com/aws/aws-sdk-go-v2/service/rds v1.128.0/go.mod h1:UjDrUggtVvjoG/JmU9SvzE+eKjnCKvn7JDsETFe4R4M=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.40.0 h1:wl5dxN1NONhTDQD9uaEvNsDRX29cBmGED/nl0jkWlt4=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.40.0/go.mod h1:rDGMZA7f4pbmTtPOk5v5UM2lmX6UAbRnMDJeDvnH7AM=
+github.com/aws/aws-sdk-go-v2/service/servicediscovery v1.49.8 h1:UOmB5Vlx8Cndtpf70C+EvuaPJQaztTxA1NSQ6L6VTUs=
+github.com/aws/aws-sdk-go-v2/service/servicediscovery v1.49.8/go.mod h1:jXxrIEZPvRupkEA7KZ/ggvdOL6ZusJ/DMcIJGxlWkw0=
 github.com/aws/aws-sdk-go-v2/service/signin v1.12.1 h1:WZLC+k/CZx11kZGQDqu9mpA8yhiXGX2I//jhuJE1FDo=
 github.com/aws/aws-sdk-go-v2/service/signin v1.12.1/go.mod h1:wxAk0D2oVBSjuXEIzvcKxTZfM90zticdAbh/VD42L0Y=
 github.com/aws/aws-sdk-go-v2/service/ssm v1.67.8 h1:31Llf5VfrZ78YvYs7sWcS7L2m3waikzRc6q1nYenVS4=
@@ -856,6 +858,8 @@ github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 h1:JeSE6pjso5T
 github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674/go.mod h1:r4w70xmWCQKmi1ONH4KIaBptdivuRPyosB9RmPlGEwA=
 github.com/gosnmp/gosnmp v1.34.0 h1:p96iiNTTdL4ZYspPC3leSKXiHfE1NiIYffMu9100p5E=
 github.com/gosnmp/gosnmp v1.34.0/go.mod h1:QWTRprXN9haHFof3P96XTDYc46boCGAh5IXp0DniEx4=
+github.com/grafana/clusterurl v0.3.0 h1:fUryzdeUfIsC5th1fNLpt8KnZhtnN8OTEM3F/BXAelI=
+github.com/grafana/clusterurl v0.3.0/go.mod h1:8yLbSklgFkdwtWB22DymG56+da09Y02zIvfA48Hppgw=
 github.com/grafana/regexp v0.0.0-20250905093917-f7b3be9d1853 h1:cLN4IBkmkYZNnk7EAJ0BHIethd+J6LqxFNw5mSiI2bM=
 github.com/grafana/regexp v0.0.0-20250905093917-f7b3be9d1853/go.mod h1:+JKpmjMGhpgPL+rXZ5nsZieVzvarn86asRlBg4uNGnk=
 github.com/grid-x/modbus v0.0.0-20211113184042-7f2251c342c9 h1:Q7e9kXS3sRbTjsNDKazbcbDSGAKjFdk096M3qYbwNpE=
@@ -1285,6 +1289,8 @@ github.com/open-telemetry/opentelemetry-collector-contrib/connector/signaltometr
 github.com/open-telemetry/opentelemetry-collector-contrib/connector/signaltometricsconnector v0.165.1/go.mod h1:vuwiYE1i3BHzEmQbWV1U9WuiL83A8R8zW+INGLC5hdA=
 github.com/open-telemetry/opentelemetry-collector-contrib/connector/spanmetricsconnector v0.165.1 h1:8hHLJTTEMYXFi+kTTH12BuELGwi/Niu4uttiRWPkqxY=
 github.com/open-telemetry/opentelemetry-collector-contrib/connector/spanmetricsconnector v0.165.1/go.mod h1:3muzMcsnnN+kVdjvQwiTwGf0+GU9CNkCqJG/BHZWPJI=
+github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter v0.165.1 h1:9wzbrhRM25XWgb2eI8WCs3gRRTFEe5krZpZNRxWP9zU=
+github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter v0.165.1/go.mod h1:aSKbTznu4w4dpgYda7x9vB+EauURVccTB5nQbkLGgQ0=
 github.com/open-telemetry/opentelemetry-collector-contrib/exporter/prometheusremotewriteexporter v0.165.1 h1:ngq/j4Ni5VuKgOQz5+TlbZ3rTPFzxbe02z4uLF1zDl0=
 github.com/open-telemetry/opentelemetry-collector-contrib/exporter/prometheusremotewriteexporter v0.165.1/go.mod h1:YQsBtbZJv6DfnvX1Q0VxUE21ECq8V4otx3S4J+Q7kCA=
 github.com/open-telemetry/opentelemetry-collector-contrib/extension/dbauth v0.165.1 h1:SQdVJMe8jMK5gLMQdCas30JpCiKGInHPrjSWFGOkQVg=
@@ -1391,6 +1397,8 @@ github.com/open-telemetry/opentelemetry-collector-contrib/processor/metricstrans
 github.com/open-telemetry/opentelemetry-collector-contrib/processor/metricstransformprocessor v0.165.1/go.mod h1:YWR0ISzdIIWHFKIXTerpjupj8ZDuTNJU4KOtArbbX/I=
 github.com/open-telemetry/opentelemetry-collector-contrib/processor/probabilisticsamplerprocessor v0.165.1 h1:G9nzWQxSb5/LQbdJw9qT5xuS9Iy8EAAe459jTcNj3N8=
 github.com/open-telemetry/opentelemetry-collector-contrib/processor/probabilisticsamplerprocessor v0.165.1/go.mod h1:3kyCzceXGkphgCZVFayMclJ809rc3lJdJMT5cHqiBAU=
+github.com/open-telemetry/opentelemetry-collector-contrib/processor/redactionprocessor v0.165.1 h1:rYXPYaoDx4p1YNtkWFyy0QUE1vwdCa8/w97pcGQtCAc=
+github.com/open-telemetry/opentelemetry-collector-contrib/processor/redactionprocessor v0.165.1/go.mod h1:25uBVeIBNs6X4zIUfLfBHLB2jyOCfebaGGxDeOasdWI=
 github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor v0.165.1 h1:GFQX3UUSzcVacrkxLPrx6eihMBeChDPPeZiokSv9OwM=
 github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor v0.165.1/go.mod h1:6mzlqsEHZkwzJJLA/wzy4ann5GnandCn7zndyWolg9U=
 github.com/open-telemetry/opentelemetry-collector-contrib/processor/spanprocessor v0.165.1 h1:F7JLvwzR6CBtNg+C/nKip+ntUJqfNCV/Y5reY2zKq1w=
@@ -1853,6 +1861,8 @@ go.opentelemetry.io/collector/exporter/exportertest v0.165.0 h1:bTdP3gjQK1Z5ab0W
 go.opentelemetry.io/collector/exporter/exportertest v0.165.0/go.mod h1:wbGDCmXcGlHgfCDm9zOYCZVAh8oJgm8rmSrn54je9Kw=
 go.opentelemetry.io/collector/exporter/nopexporter v0.165.0 h1:JUuD9M34Cn/44sIYj4oIg6CRvs/0jI2hGD0c3SE5xP8=
 go.opentelemetry.io/collector/exporter/nopexporter v0.165.0/go.mod h1:xrF6wwpm6A8RbH6dSdEc4sLorOqS/llEngUozdQWwZI=
+go.opentelemetry.io/collector/exporter/otlpexporter v0.165.0 h1:5T8tZD3WWUsgUR/5GwJ63DVshH2EVVSK4jarQQJ5R8M=
+go.opentelemetry.io/collector/exporter/otlpexporter v0.165.0/go.mod h1:cARoLasVgwpGj0YuKppubxdK/zFWplUdblGvnwDaOLY=
 go.opentelemetry.io/collector/exporter/otlphttpexporter v0.165.0 h1:KBviv0CUJMHRJ9/CDGqbahXVwCgEkl2ZvEV5m97LZeE=
 go.opentelemetry.io/collector/exporter/otlphttpexporter v0.165.0/go.mod h1:ZlSIauER2b1NNgSYQ+kWJjOJgdAM82NQhhxwhlJxhww=
 go.opentelemetry.io/collector/exporter/xexporter v0.165.0 h1:LpArvQh8tSQyCibguXRzZPZJQeWXpGOsMdTQRhgDudU=
@@ -2609,6 +2619,8 @@ rsc.io/binaryregexp v0.2.0/go.mod h1:qTv7/COck+e2FymRvadv62gMdZztPaShugOCi3I+8D8
 rsc.io/pdf v0.1.1/go.mod h1:n8OzWcQ6Sp37PL01nO98y4iUCRdTGarVfzxY20ICaU4=
 rsc.io/quote/v3 v3.1.0/go.mod h1:yEA65RcK8LyAZtP9Kv3t0HmxON59tX3rD+tICJqUlj0=
 rsc.io/sampler v1.3.0/go.mod h1:T1hPZKmBbMNahiBKFy5HrXp6adAjACjK9JXDnKaTXpA=
+sigs.k8s.io/controller-runtime v0.25.2 h1:bEkK3PVOIVK9X8QWLGVhJgmFc++47vfT6wakSzAOLsQ=
+sigs.k8s.io/controller-runtime v0.25.2/go.mod h1:4QqLdT6z/L6Olj8JJCtvztid4/fnIiYsfaTFScegctc=
 sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 h1:k9jo7ED/fsfOcz3L1P20P5tjTNtsdQNwMOG2aKzHrl8=
 sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5/go.mod h1:mdzfpAEoE6DHQEN0uh9ZbOCuHbLK5wOm7dK4ctXE9Tg=
 sigs.k8s.io/randfill v1.0.0 h1:JfjMILfT8A6RbawdsK2JXGBR5AQVfd+9TbzrlneTyrU=
