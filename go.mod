@@ -2,7 +2,7 @@ module github.com/aws/amazon-cloudwatch-agent
 
 go 1.26.9
 
-replace github.com/influxdata/telegraf => github.com/aws/telegraf v0.10.2-0.20260929083507-8fa53b1b2aac
+replace github.com/influxdata/telegraf => github.com/aws/telegraf v0.10.2-0.20261202141338-aeb9c798552d
 
 replace collectd.org v0.4.0 => github.com/collectd/go-collectd v0.4.0
 
@@ -364,7 +364,6 @@ require (
 	github.com/digitalocean/go-metadata v0.0.0-20250129100319-e3650a3df44b // indirect
 	github.com/digitalocean/godo v1.206.0 // indirect
 	github.com/distribution/reference v0.6.0 // indirect
-	github.com/docker/docker v28.3.3+incompatible // indirect
 	github.com/docker/go-connections v0.8.2 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/doclambda/protobufquery v0.0.0-20210317203640-88ffabe06a60 // indirect
