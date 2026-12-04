@@ -2222,6 +2222,9 @@ jobs:
     if: ${{ needs.GenerateTestMatrix.outputs.aks_matrix != '[]' }}
     strategy:
       fail-fast: false
+      # Every AKS cluster joins the same CI subnet and each node reserves about 29 IPs (classic Azure CNI), so
+      # only two suites run at once. The largest pair (attr_limit and filters) needs about 145 of its ~251 IPs.
+      max-parallel: 2
       matrix:
         arrays: ${{ fromJson(needs.GenerateTestMatrix.outputs.aks_matrix) }}
     permissions:
