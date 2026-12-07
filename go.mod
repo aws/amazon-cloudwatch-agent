@@ -2,7 +2,7 @@ module github.com/aws/amazon-cloudwatch-agent
 
 go 1.26.9
 
-replace github.com/influxdata/telegraf => github.com/aws/telegraf v0.10.2-0.20261202141338-aeb9c798552d
+replace github.com/influxdata/telegraf => github.com/aws/telegraf v0.10.2-0.20261207113859-943d3ff56292
 
 replace collectd.org v0.4.0 => github.com/collectd/go-collectd v0.4.0
 
