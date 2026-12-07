@@ -449,7 +449,9 @@ func TestSkipChownInfoTypes(t *testing.T) {
 
 func TestChownTreeSkipsNonRegularFiles(t *testing.T) {
 	restoreHooks(t)
-	base := t.TempDir()
+	base, err := os.MkdirTemp("/tmp", "ct")
+	require.NoError(t, err)
+	t.Cleanup(func() { os.RemoveAll(base) })
 	dir := filepath.Join(base, "logs")
 	createFile(t, filepath.Join(dir, "a.log"), 0644)
 	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "fifo"), 0644))

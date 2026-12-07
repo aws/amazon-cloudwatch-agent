@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 
@@ -301,6 +302,12 @@ func fakeOwner(t *testing.T, name string) {
 	fakeDirOwner(t, "")
 }
 
+var (
+	cwUID      = os.Getuid() + 1
+	otherUID   = os.Getuid() + 2
+	unnamedUID = os.Getuid() + 3
+)
+
 func fakeDirOwner(t *testing.T, name string) {
 	old := lookupDirOwner
 	lookupDirOwner = func(string) string { return name }
@@ -322,7 +329,8 @@ func writeCaptured(t *testing.T, priv, content string, mode os.FileMode) {
 }
 
 func TestSeedOwnerHintSources(t *testing.T) {
-	fakeUIDName(t, map[int]string{1001: "cwagent", 1002: "other"})
+	fakeUIDName(t, map[int]string{cwUID: "cwagent", otherUID: "other"})
+	cw, other, unnamed := strconv.Itoa(cwUID), strconv.Itoa(otherUID), strconv.Itoa(unnamedUID)
 	tests := []struct {
 		name      string
 		dirOwner  string
@@ -332,15 +340,15 @@ func TestSeedOwnerHintSources(t *testing.T) {
 		want      string
 	}{
 		{"etc/ owned by the run user (a DEB upgrade keeps it)", "cwagent", "", 0, "", "cwagent"},
-		{"etc/ reset to root, the captured uid answers (an RPM upgrade)", "", "1001", 0, "", "cwagent"},
+		{"etc/ reset to root, the captured uid answers (an RPM upgrade)", "", cw, 0, "", "cwagent"},
 		{"etc/ reset and nothing captured, the TOML answers", "", "", 0, "cwagent", "cwagent"},
-		{"etc/ wins over a captured uid naming someone else", "cwagent", "1002", 0, "", "cwagent"},
-		{"a captured uid wins over the TOML", "", "1002", 0, "cwagent", "other"},
+		{"etc/ wins over a captured uid naming someone else", "cwagent", other, 0, "", "cwagent"},
+		{"a captured uid wins over the TOML", "", other, 0, "cwagent", "other"},
 		{"the TOML was deleted and nothing else knows: root", "", "", 0, "", "root"},
 		{"a captured root uid gives no hint", "", "0", 0, "", "root"},
-		{"a captured uid with no name gives no hint", "", "4242", 0, "", "root"},
+		{"a captured uid with no name gives no hint", "", unnamed, 0, "", "root"},
 		{"a captured file that isn't a number gives no hint", "", "cwagent", 0, "", "root"},
-		{"a group-writable captured file is refused", "", "1001", 0o664, "", "root"},
+		{"a group-writable captured file is refused", "", cw, 0o664, "", "root"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -365,7 +373,7 @@ func TestSeedOwnerHintSources(t *testing.T) {
 
 func TestCapturedOwnerRejectsNonRegularFile(t *testing.T) {
 	priv, _ := setup(t)
-	fakeUIDName(t, map[int]string{1001: "cwagent"})
+	fakeUIDName(t, map[int]string{cwUID: "cwagent"})
 	fakeDirOwner(t, "")
 	old := lookupOwner
 	lookupOwner = func(string) string { return "" }
@@ -373,7 +381,7 @@ func TestCapturedOwnerRejectsNonRegularFile(t *testing.T) {
 
 	require.NoError(t, os.MkdirAll(priv, 0o755))
 	target := filepath.Join(t.TempDir(), "elsewhere")
-	require.NoError(t, os.WriteFile(target, []byte("1001\n"), 0o600))
+	require.NoError(t, os.WriteFile(target, []byte(strconv.Itoa(cwUID)+"\n"), 0o600))
 	require.NoError(t, os.Symlink(target, filepath.Join(priv, CapturedOwnerName)))
 
 	p, err := Seed()
@@ -567,7 +575,7 @@ func TestWriteWithoutCapturedOwner(t *testing.T) {
 }
 
 func TestSeedOwnerHintFrom(t *testing.T) {
-	fakeUIDName(t, map[int]string{1001: "cwagent"})
+	fakeUIDName(t, map[int]string{cwUID: "cwagent"})
 	tests := []struct {
 		name      string
 		dirOwner  string
@@ -576,7 +584,7 @@ func TestSeedOwnerHintFrom(t *testing.T) {
 		from      string
 	}{
 		{"etc/ answers", "cwagent", "", "", "etc"},
-		{"the capture answers and is reported as etc/", "", "1001", "", "etc"},
+		{"the capture answers and is reported as etc/", "", strconv.Itoa(cwUID), "", "etc"},
 		{"the TOML answers", "", "", "cwagent", "toml"},
 		{"nothing answers", "", "", "", ""},
 	}
