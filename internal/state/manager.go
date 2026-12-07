@@ -4,6 +4,7 @@
 package state
 
 import (
+	"bytes"
 	"errors"
 	"log"
 	"os"
@@ -21,12 +22,15 @@ const (
 )
 
 type rangeManager struct {
-	name              string
-	stateFilePath     string
-	queue             chan Range
-	saveInterval      time.Duration
-	maxPersistedItems int
-	replaceTrackerCh  chan RangeTracker
+	name                   string
+	stateFilePath          string
+	legacyFilePath         string
+	legacyName             string
+	keepLegacyOnTruncation bool
+	queue                  chan Range
+	saveInterval           time.Duration
+	maxPersistedItems      int
+	replaceTrackerCh       chan RangeTracker
 
 	// dropped counts offset ranges discarded because the queue was full. Accessed atomically.
 	dropped     atomic.Uint64
@@ -38,6 +42,8 @@ type FileRangeManager Manager[Range, RangeList]
 
 var _ FileRangeManager = (*rangeManager)(nil)
 
+var errStateNameMismatch = errors.New("state file belongs to a different file")
+
 func NewFileRangeManager(cfg ManagerConfig) FileRangeManager {
 	if cfg.QueueSize <= 0 {
 		cfg.QueueSize = defaultQueueSize
@@ -46,12 +52,15 @@ func NewFileRangeManager(cfg ManagerConfig) FileRangeManager {
 		cfg.SaveInterval = defaultSaveInterval
 	}
 	return &rangeManager{
-		name:              cfg.Name,
-		stateFilePath:     cfg.StateFilePath(),
-		queue:             make(chan Range, cfg.QueueSize),
-		saveInterval:      cfg.SaveInterval,
-		maxPersistedItems: cfg.MaxPersistedItems,
-		replaceTrackerCh:  make(chan RangeTracker, 1),
+		name:                   cfg.Name,
+		stateFilePath:          cfg.StateFilePath(),
+		legacyFilePath:         cfg.legacyStateFilePath(),
+		legacyName:             cfg.LegacyName,
+		keepLegacyOnTruncation: cfg.KeepLegacyOnTruncation,
+		queue:                  make(chan Range, cfg.QueueSize),
+		saveInterval:           cfg.SaveInterval,
+		maxPersistedItems:      cfg.MaxPersistedItems,
+		replaceTrackerCh:       make(chan RangeTracker, 1),
 	}
 }
 
@@ -102,7 +111,7 @@ func (m *rangeManager) Dropped() uint64 {
 
 // Restore the ranges if the state file exists.
 func (m *rangeManager) Restore() (RangeList, error) {
-	content, err := os.ReadFile(m.stateFilePath)
+	content, err := m.read()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			log.Printf("D! No state file exists for %s", m.name)
@@ -120,6 +129,97 @@ func (m *rangeManager) Restore() (RangeList, error) {
 	m.replaceTrackerCh <- tracker
 	log.Printf("I! Reading from offset range %s in %s", restored, m.name)
 	return restored, nil
+}
+
+func (m *rangeManager) read() ([]byte, error) {
+	if m.preferLegacy() {
+		if content, err := m.readOwn(m.legacyFilePath); err == nil {
+			m.copyLegacy(content)
+			return content, nil
+		}
+	}
+	return m.readOwn(m.stateFilePath)
+}
+
+func (m *rangeManager) readOwn(path string) ([]byte, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if path == m.legacyFilePath && m.holdsLegacyName(content) {
+		offset, _, _ := bytes.Cut(content, []byte("\n"))
+		return []byte(string(offset) + "\n" + m.name), nil
+	}
+	if name, ok := storedName(content); ok && name != m.name {
+		log.Printf("W! Ignoring state file %s for %s: it was written for %s", path, m.name, name)
+		return nil, errStateNameMismatch
+	}
+	return content, nil
+}
+
+func (m *rangeManager) hasLegacy() bool {
+	return m.legacyFilePath != "" && m.legacyFilePath != m.stateFilePath
+}
+
+func (m *rangeManager) preferLegacy() bool {
+	if !m.hasLegacy() {
+		return false
+	}
+	legacy, err := os.Stat(m.legacyFilePath)
+	if err != nil {
+		return false
+	}
+	current, err := os.Stat(m.stateFilePath)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return !legacy.ModTime().Before(current.ModTime())
+}
+
+func (m *rangeManager) holdsLegacyName(content []byte) bool {
+	if m.legacyName == "" {
+		return false
+	}
+	_, rest, found := bytes.Cut(content, []byte("\n"))
+	return found && string(rest) == m.legacyName
+}
+
+func (m *rangeManager) copyLegacy(content []byte) {
+	if err := os.WriteFile(m.stateFilePath, content, FileMode); err != nil {
+		log.Printf("W! Failed to copy state file %s to %s: %v", m.legacyFilePath, m.stateFilePath, err)
+		return
+	}
+	log.Printf("I! Copied state file %s to %s", m.legacyFilePath, m.stateFilePath)
+}
+
+func (m *rangeManager) removeLegacy() {
+	if !m.hasLegacy() {
+		return
+	}
+	content, err := os.ReadFile(m.legacyFilePath)
+	if err != nil {
+		return
+	}
+	if name, ok := storedName(content); ok && name != m.name {
+		return
+	}
+	if err = os.Remove(m.legacyFilePath); err != nil {
+		log.Printf("W! Failed to remove state file %s: %v", m.legacyFilePath, err)
+		return
+	}
+	log.Printf("I! Removed state file %s because %s was deleted or truncated", m.legacyFilePath, m.name)
+}
+
+func storedName(content []byte) (string, bool) {
+	_, rest, found := bytes.Cut(content, []byte("\n"))
+	if !found {
+		return "", false
+	}
+	line, _, _ := bytes.Cut(rest, []byte("\n"))
+	if len(line) == 0 {
+		return "", false
+	}
+	return string(line), true
 }
 
 // save the ranges in the state file.
@@ -151,6 +251,9 @@ func (m *rangeManager) Run(notification Notification) {
 			if item.seq > lastSeq {
 				lastSeq = item.seq
 				currentTracker.Clear()
+				if !m.keepLegacyOnTruncation {
+					m.removeLegacy()
+				}
 			}
 			changed := currentTracker.Insert(item)
 			shouldSave = shouldSave || changed
@@ -168,6 +271,7 @@ func (m *rangeManager) Run(notification Notification) {
 			if err := os.Remove(m.stateFilePath); err != nil {
 				log.Printf("W! Error happened while deleting state file (%s) on cleanup: %v", m.stateFilePath, err)
 			}
+			m.removeLegacy()
 			return
 		case <-notification.Done:
 			if err := m.save(currentTracker); err != nil {

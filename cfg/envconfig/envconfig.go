@@ -39,6 +39,7 @@ const (
 	CWOtelConfigContent         = "CW_OTEL_CONFIG_CONTENT"
 	CWAgentMergedOtelConfig     = "CWAGENT_MERGED_OTEL_CONFIG"
 	CWAgentLogsBackpressureMode = "CWAGENT_LOGS_BACKPRESSURE_MODE"
+	CWAgentFollowSymlinks       = "CWAGENT_FOLLOW_SYMLINKS"
 	SystemMetricsEnabled        = "SYSTEM_METRICS_ENABLED"
 	OtelCIVersion               = "OTEL_CI_VERSION"
 
@@ -103,4 +104,8 @@ func IsRunningInGKE() bool {
 
 func GetLogsBackpressureMode() string {
 	return os.Getenv(CWAgentLogsBackpressureMode)
+}
+
+func GetFollowSymlinks() string {
+	return os.Getenv(CWAgentFollowSymlinks)
 }

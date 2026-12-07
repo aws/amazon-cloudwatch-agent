@@ -16,6 +16,8 @@ import (
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/ianaindex"
 
+	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 	"github.com/aws/amazon-cloudwatch-agent/internal/logscommon"
 	"github.com/aws/amazon-cloudwatch-agent/logs"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/constants"
@@ -60,6 +62,7 @@ type FileConfig struct {
 	// strategy during backpressure in log processing where AutoRemoval take higher priority. supported values
 	// fd_release: release file descriptor when there is backpressure then reopen the file once backpressure condition is cleared
 	BackpressureMode logscommon.BackpressureMode `toml:"backpressure_mode"`
+	FollowSymlinks   string                      `toml:"follow_symlinks"`
 
 	//Indicate whether to tail the log file from the beginning or not.
 	//The default value for this field should be set as true in configuration.
@@ -100,12 +103,16 @@ type FileConfig struct {
 	BlacklistRegexP *regexp.Regexp
 	//Decoder object
 	Enc         encoding.Encoding
+	LinkMode    fileopen.Mode
 	sampleCount int
 }
 
 // Initialize some variables in the FileConfig object based on the rest info fetched from the configuration file.
 func (config *FileConfig) init() error {
 	var err error
+	if config.LinkMode, err = linkMode(config.FollowSymlinks, envconfig.GetFollowSymlinks()); err != nil {
+		return fmt.Errorf("follow_symlinks: %w", err)
+	}
 	// Normalise the configured encoding name so UTF-8 is recognised case-insensitively and with either "-" or
 	// "_" as a separator ("UTF-8", "utf_8", "Utf-8", ...). The former guard was case-sensitive and only
 	// accepted the literal spellings "utf-8"/"utf_8"/"utf8"/"ascii", so every other case fell through to

@@ -6,7 +6,6 @@ package logfile
 import (
 	"bytes"
 	"log"
-	"os"
 	"sync"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"golang.org/x/text/encoding"
 
 	"github.com/aws/amazon-cloudwatch-agent/extension/entitystore"
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 	"github.com/aws/amazon-cloudwatch-agent/internal/logscommon"
 	"github.com/aws/amazon-cloudwatch-agent/internal/state"
 	"github.com/aws/amazon-cloudwatch-agent/logs"
@@ -320,11 +320,7 @@ func (ts *tailerSrc) publishEvent(msgBuf bytes.Buffer, fo state.Range) {
 					select {
 					case ts.buffer <- e:
 						// sent event after buffer gets freed up
-						if ts.tailer.IsFileClosed() { // skip file closing if not already closed
-							if err := ts.tailer.Reopen(false); err != nil {
-								log.Printf("E! [logfile] error reopening file %s: %v", ts.tailer.Filename, err)
-							}
-						}
+						ts.reopenReleased()
 						return
 					case <-timer.C:
 						// timer expired without successful send, close file
@@ -338,6 +334,13 @@ func (ts *tailerSrc) publishEvent(msgBuf bytes.Buffer, fo state.Range) {
 		} else {
 			ts.outputFn(e)
 		}
+	}
+}
+
+func (ts *tailerSrc) reopenReleased() {
+	if err := ts.tailer.ReopenIfClosed(); err != nil {
+		log.Printf("W! [logfile] Stopping the tailer for %s: %v", ts.tailer.Filename, err)
+		ts.tailer.Kill(err)
 	}
 }
 
@@ -369,7 +372,7 @@ func (ts *tailerSrc) runSender() {
 
 func (ts *tailerSrc) cleanUp() {
 	if ts.autoRemoval {
-		if err := os.Remove(ts.tailer.Filename); err != nil {
+		if err := fileopen.Remove(ts.tailer.Filename, ts.tailer.LinkMode); err != nil {
 			log.Printf("W! [logfile] Failed to auto remove file %v: %v", ts.tailer.Filename, err)
 		} else {
 			log.Printf("I! [logfile] Successfully removed file %v with auto_removal feature", ts.tailer.Filename)
