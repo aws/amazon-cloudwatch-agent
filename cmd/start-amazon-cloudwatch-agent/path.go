@@ -18,6 +18,7 @@ import (
 
 	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
 	"github.com/aws/amazon-cloudwatch-agent/internal/util/config"
+	"github.com/aws/amazon-cloudwatch-agent/internal/util/translatedconfig"
 	"github.com/aws/amazon-cloudwatch-agent/internal/util/user"
 	"github.com/aws/amazon-cloudwatch-agent/tool/paths"
 )
@@ -45,11 +46,16 @@ func startAgent(writer io.WriteCloser) error {
 		return err
 	}
 
-	runAsUser, _ := user.DetectRunAsUser(configMap)
+	runAsUser, err := resolveRunAsUser(configMap)
+	if err != nil {
+		log.Printf("E! Failed to determine run user: %v", err)
+		return err
+	}
 	log.Printf("I! Detected runAsUser: %v", runAsUser)
 
 	_, err = user.ChangeUser(runAsUser)
 	if err != nil {
+		err = withResetHint(err)
 		log.Printf("E! Failed to ChangeUser: %v ", err)
 		return err
 	}
@@ -83,14 +89,12 @@ func startAgent(writer io.WriteCloser) error {
 }
 
 func getTOMLConfigMap() (map[string]any, error) {
-	f, err := os.Open(paths.TomlConfigPath)
+	b, err := translatedconfig.ReadFile(paths.TomlConfigPath)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	var m map[string]any
-	_, err = toml.NewDecoder(f).Decode(&m)
-	if err != nil {
+	if _, err := toml.Decode(string(b), &m); err != nil {
 		return nil, err
 	}
 	return m, nil

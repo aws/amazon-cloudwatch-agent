@@ -23,6 +23,7 @@ const (
 	FlagRunningInContainer
 	FlagMode
 	FlagRegionType
+	FlagConfigUserMismatch
 
 	flagSharedConfigFallbackStr      = "shared_config_fallback"
 	flagAppSignalsStr                = "application_signals"
@@ -30,6 +31,7 @@ const (
 	flagRunningInContainerStr        = "running_in_container"
 	flagModeStr                      = "mode"
 	flagRegionTypeStr                = "region_type"
+	flagConfigUserMismatchStr        = "config_user_mismatch"
 )
 
 type Flag int
@@ -51,6 +53,8 @@ func (f Flag) String() string {
 		return flagRunningInContainerStr
 	case FlagSharedConfigFallback:
 		return flagSharedConfigFallbackStr
+	case FlagConfigUserMismatch:
+		return flagConfigUserMismatchStr
 	}
 	return ""
 }
@@ -77,6 +81,8 @@ func (f *Flag) UnmarshalText(text []byte) error {
 		*f = FlagRunningInContainer
 	case flagSharedConfigFallbackStr:
 		*f = FlagSharedConfigFallback
+	case flagConfigUserMismatchStr:
+		*f = FlagConfigUserMismatch
 	default:
 		return fmt.Errorf("%w: %s", errUnsupportedFlag, s)
 	}
