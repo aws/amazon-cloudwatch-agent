@@ -16,4 +16,5 @@ build:
 
 scripts:
   - 'scripts/**'
+  - '.github/scripts/**'
   - '.github/workflows/PR-build.yml'

@@ -14,7 +14,8 @@
 # not affect the verdict. The job running this script is excluded by name.
 #
 # Required env: REQUEST_ID, BUILD_ID, RUN_ID, RUN_ATTEMPT, RUN_URL, RESULT_JOB_NAME
-# Optional env: TEST_REPO_BRANCH, TEST_OS_FILTER, TEST_DIR_FILTER, HELM_CHART_BRANCH
+# Optional env: TEST_REPO_BRANCH, TEST_OS_FILTER, TEST_DIR_FILTER, HELM_CHART_BRANCH,
+#               USE_CHART_DEFAULT_IMAGE
 # Usage: test-result.sh <jobs.ndjson>
 
 set -euo pipefail
@@ -37,7 +38,8 @@ jq -s \
      --arg test_repo_branch "${TEST_REPO_BRANCH:-}" \
      --arg test_os_filter "${TEST_OS_FILTER:-}" \
      --arg test_dir_filter "${TEST_DIR_FILTER:-}" \
-     --arg helm_chart_branch "${HELM_CHART_BRANCH:-}" '
+     --arg helm_chart_branch "${HELM_CHART_BRANCH:-}" \
+     --arg use_chart_default_image "${USE_CHART_DEFAULT_IMAGE:-}" '
   # Jobs of a called workflow are named "<caller job> / <job>"; matrix test
   # jobs are named "<os or test type>:<test>", optionally prefixed "[WIP] ".
   def parse:
@@ -76,7 +78,8 @@ jq -s \
         test_repo_branch: ($test_repo_branch | nullable),
         test_os_filter: ($test_os_filter | nullable),
         test_dir_filter: ($test_dir_filter | nullable),
-        helm_chart_branch: ($helm_chart_branch | nullable)
+        helm_chart_branch: ($helm_chart_branch | nullable),
+        use_chart_default_image: ($use_chart_default_image == "true")
       },
       verdict: (if ($failed | length) == 0 and ($judged | length) > 0 then "pass" else "fail" end),
       summary: {

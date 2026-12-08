@@ -38,7 +38,7 @@ on:
         type: string
         required: false
       test_dir_filter:
-        description: 'Filter tests to specific test directory (e.g., ./test/cloudwatchlogs). Leave empty to run all tests.'
+        description: 'Comma-separated test directories; an entry ending in * is a prefix (e.g., ./test/cloudwatchlogs,./test/otel/*). Leave empty to run all tests.'
         type: string
         required: false
 
