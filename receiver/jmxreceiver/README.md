@@ -25,6 +25,17 @@ In order to use you will need to download the most [recent release](https://gith
 of the JMX JAR and configure the receiver with its path. It is assumed that the JRE is
 available on your system.
 
+The child JRE process:
+
+- Deserializes only the JDK classes that JMX over RMI uses: RMI stubs, JMX and open MBean
+  types, and their `java.lang`, `java.util`, `java.math`, `java.io` and `java.rmi` values and
+  exceptions. It rejects other classes.
+- Ignores the `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` environment variables.
+- On Linux, runs as the `cwagent` user when the collector runs as root. If `cwagent` does not
+  exist it runs as `nobody`, or as UID and GID 65534 if neither exists. That user must be able
+  to read `jar_path`, `additional_jars`, `keystore_path` and `truststore_path`. The receiver
+  logs a warning at startup for any of these files the user may not be able to read.
+
 # Configuration
 
 Example configuration:
