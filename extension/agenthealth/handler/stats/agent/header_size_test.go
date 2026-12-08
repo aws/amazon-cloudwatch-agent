@@ -32,6 +32,7 @@ func TestWorstCaseHeaderSize(t *testing.T) {
 		EntityRejected:            aws.Int(1),
 		SymlinkDenied:             aws.Int(1),
 		HardlinkSuspect:           aws.Int(1),
+		ConfigUserMismatch:        aws.Int(1),
 		StatusCodes: map[string][5]int{
 			"dci": {math.MaxInt32, math.MaxInt32, math.MaxInt32, math.MaxInt32, math.MaxInt32},
 		},
@@ -40,5 +41,6 @@ func TestWorstCaseHeaderSize(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, header, `"sld":1`)
 	assert.Contains(t, header, `"hls":1`)
+	assert.Contains(t, header, `"cum":1`)
 	assert.Less(t, len(header), maxAgentStatsHeaderLen, header)
 }

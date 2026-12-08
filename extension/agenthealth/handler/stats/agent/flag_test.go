@@ -66,6 +66,7 @@ func TestFlag(t *testing.T) {
 		{flag: FlagRegionType, str: flagRegionTypeStr},
 		{flag: FlagRunningInContainer, str: flagRunningInContainerStr},
 		{flag: FlagSharedConfigFallback, str: flagSharedConfigFallbackStr},
+		{flag: FlagConfigUserMismatch, str: flagConfigUserMismatchStr},
 		{flag: FlagSymlinkDenied, str: flagSymlinkDeniedStr},
 		{flag: FlagHardlinkSuspect, str: flagHardlinkSuspectStr},
 	}

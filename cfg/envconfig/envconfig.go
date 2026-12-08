@@ -49,6 +49,11 @@ const (
 )
 
 const (
+	CWAGENT_CONFIG_USER_SEEDED   = "CWAGENT_CONFIG_USER_SEEDED"   //nolint:revive
+	CWAGENT_CONFIG_USER_MISMATCH = "CWAGENT_CONFIG_USER_MISMATCH" //nolint:revive
+)
+
+const (
 	TrueValue = "True"   // TrueValue is the expected string set on an environment variable to indicate true.
 	LEADER    = "LEADER" //nolint:revive
 	NODE      = "NODE"   //nolint:revive

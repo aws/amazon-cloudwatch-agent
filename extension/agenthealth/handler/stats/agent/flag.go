@@ -23,6 +23,7 @@ const (
 	FlagRunningInContainer
 	FlagMode
 	FlagRegionType
+	FlagConfigUserMismatch
 	FlagSymlinkDenied
 	FlagHardlinkSuspect
 
@@ -32,6 +33,7 @@ const (
 	flagRunningInContainerStr        = "running_in_container"
 	flagModeStr                      = "mode"
 	flagRegionTypeStr                = "region_type"
+	flagConfigUserMismatchStr        = "config_user_mismatch"
 	flagSymlinkDeniedStr             = "symlink_denied"
 	flagHardlinkSuspectStr           = "hardlink_suspect"
 )
@@ -55,6 +57,8 @@ func (f Flag) String() string {
 		return flagRunningInContainerStr
 	case FlagSharedConfigFallback:
 		return flagSharedConfigFallbackStr
+	case FlagConfigUserMismatch:
+		return flagConfigUserMismatchStr
 	case FlagSymlinkDenied:
 		return flagSymlinkDeniedStr
 	case FlagHardlinkSuspect:
@@ -85,6 +89,8 @@ func (f *Flag) UnmarshalText(text []byte) error {
 		*f = FlagRunningInContainer
 	case flagSharedConfigFallbackStr:
 		*f = FlagSharedConfigFallback
+	case flagConfigUserMismatchStr:
+		*f = FlagConfigUserMismatch
 	case flagSymlinkDeniedStr:
 		*f = FlagSymlinkDenied
 	case flagHardlinkSuspectStr:

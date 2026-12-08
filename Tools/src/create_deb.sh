@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+
 echo "****************************************"
 echo "Creating deb file for Debian Linux ${ARCH}"
 echo "****************************************"
@@ -13,6 +14,7 @@ mkdir -p ${BUILD_SPACE}/bin/linux/${ARCH}/
 mkdir -p ${BUILD_ROOT}/bin
 mkdir -p ${BUILD_ROOT}/opt/aws/amazon-cloudwatch-agent/logs
 mkdir -p ${BUILD_ROOT}/opt/aws/amazon-cloudwatch-agent/var
+mkdir -p ${BUILD_ROOT}/opt/aws/amazon-cloudwatch-agent/priv
 mkdir -p ${BUILD_ROOT}/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.d
 mkdir -p ${BUILD_ROOT}/opt/aws/amazon-cloudwatch-agent/bin
 mkdir -p ${BUILD_ROOT}/opt/aws/amazon-cloudwatch-agent/doc

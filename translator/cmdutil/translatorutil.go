@@ -16,6 +16,7 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
 	"github.com/aws/amazon-cloudwatch-agent/internal/constants"
 	"github.com/aws/amazon-cloudwatch-agent/internal/mapstructure"
+	"github.com/aws/amazon-cloudwatch-agent/internal/util/translatedconfig"
 	"github.com/aws/amazon-cloudwatch-agent/translator"
 	"github.com/aws/amazon-cloudwatch-agent/translator/config"
 	"github.com/aws/amazon-cloudwatch-agent/translator/context"
@@ -253,7 +254,7 @@ func TranslateJsonMapToYamlConfig(jsonConfigValue interface{}) (interface{}, err
 
 func ConfigToTomlFile(config interface{}, tomlConfigFilePath string) error {
 	res := totomlconfig.ToTomlConfig(config)
-	return os.WriteFile(tomlConfigFilePath, []byte(res), fileMode)
+	return translatedconfig.WriteFile(tomlConfigFilePath, []byte(res), fileMode)
 }
 
 func ConfigToYamlFile(config interface{}, yamlConfigFilePath string) error {
@@ -265,7 +266,7 @@ func ConfigToYamlFile(config interface{}, yamlConfigFilePath string) error {
 		_ = os.Remove(yamlConfigFilePath)
 		return nil
 	}
-	return os.WriteFile(yamlConfigFilePath, []byte(res), fileMode)
+	return translatedconfig.WriteFile(yamlConfigFilePath, []byte(res), fileMode)
 }
 
 // stripNullSendingQueueBatch drops a null sending_queue.batch, which the
