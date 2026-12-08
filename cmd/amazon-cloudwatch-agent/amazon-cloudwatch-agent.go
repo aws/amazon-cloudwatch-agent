@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -38,6 +39,7 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent/cmd/amazon-cloudwatch-agent/internal"
 	"github.com/aws/amazon-cloudwatch-agent/extension/agenthealth/handler/useragent"
 	"github.com/aws/amazon-cloudwatch-agent/internal/mapstructure"
+	"github.com/aws/amazon-cloudwatch-agent/internal/util/translatedconfig"
 	"github.com/aws/amazon-cloudwatch-agent/internal/version"
 	cwaLogger "github.com/aws/amazon-cloudwatch-agent/logger"
 	"github.com/aws/amazon-cloudwatch-agent/logs"
@@ -735,8 +737,23 @@ func windowsRunAsService() bool {
 	return !service.Interactive()
 }
 
+var remoteConfigRe = regexp.MustCompile(`^\w+://`)
+
 func loadTomlConfigIntoAgent(c *config.Config) error {
-	err := c.LoadConfig(*fTomlConfig)
+	var err error
+	if *fTomlConfig == "" || remoteConfigRe.MatchString(*fTomlConfig) {
+		err = c.LoadConfig(*fTomlConfig)
+	} else {
+		var data []byte
+		if data, err = translatedconfig.ReadFile(*fTomlConfig); err == nil {
+			err = c.LoadConfigData(data)
+		} else if errors.Is(err, translatedconfig.ErrNotRegular) {
+			err = translatedconfig.ErrNotRegular
+		}
+		if err != nil {
+			err = fmt.Errorf("Error loading config file %s: %w", *fTomlConfig, err)
+		}
+	}
 	if err != nil {
 		return err
 	}
