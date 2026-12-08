@@ -30,8 +30,10 @@ func TestGetStateFilePathGood(t *testing.T) {
 	assert.NoError(t, err)
 	t.Log(stateManagerCfg.StateFilePath())
 	expected := filepath.Join(fileStateFolder,
-		"Amazon_CloudWatch_WindowsEventLog_MyGroup_MyStream_SystemEventLog")
+		"Amazon_CloudWatch_WindowsEventLog_MyGroup_MyStream_SystemEventLog_f90d9b622413a2e3093eb56c9fd7d24c")
 	assert.Equal(t, expected, stateManagerCfg.StateFilePath())
+	assert.Equal(t, "MyGroup", stateManagerCfg.LegacyName)
+	assert.True(t, stateManagerCfg.KeepLegacyOnTruncation)
 	_, err = os.Stat(fileStateFolder)
 	assert.False(t, os.IsNotExist(err))
 }
@@ -51,7 +53,7 @@ func TestGetStateFilePathEscape(t *testing.T) {
 	assert.NoError(t, err)
 	t.Log(stateManagerCfg.StateFilePath())
 	expected := filepath.Join(fileStateFolder,
-		"Amazon_CloudWatch_WindowsEventLog_My__Group_____My__Stream_____System__Event__Log__")
+		"Amazon_CloudWatch_WindowsEventLog_My__Group_____My__Stream_____System__Event__Log___db77bf05cbe61e558613d119d4099527")
 	assert.Equal(t, expected, stateManagerCfg.StateFilePath())
 }
 

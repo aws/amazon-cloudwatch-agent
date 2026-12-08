@@ -37,6 +37,8 @@ func (p *flagStats) update() {
 		Mode:                      p.flagSet.GetString(agent.FlagMode),
 		RegionType:                p.flagSet.GetString(agent.FlagRegionType),
 		ConfigUserMismatch:        boolToSparseInt(p.flagSet.IsSet(agent.FlagConfigUserMismatch)),
+		SymlinkDenied:             boolToSparseInt(p.flagSet.IsSet(agent.FlagSymlinkDenied)),
+		HardlinkSuspect:           boolToSparseInt(p.flagSet.IsSet(agent.FlagHardlinkSuspect)),
 	})
 }
 

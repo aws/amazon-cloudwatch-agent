@@ -18,6 +18,7 @@ import (
 	"github.com/influxdata/telegraf/models"
 	"gopkg.in/tomb.v1"
 
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 	"github.com/aws/amazon-cloudwatch-agent/internal/state"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/constants"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/tail/watch"
@@ -68,6 +69,8 @@ type Config struct {
 	// Special handling for utf16
 	IsUTF16 bool
 
+	LinkMode fileopen.Mode
+
 	// IsUTF8 enables rune-boundary backoff at MaxLineSize cuts so a UTF-8
 	// multi-byte character that straddles the raw byte boundary is not split
 	// into invalid bytes. When false (declared non-UTF-8 encoding handled by
@@ -81,6 +84,7 @@ type Tail struct {
 	Config
 
 	file           *os.File
+	opened         os.FileInfo
 	reader         *bufio.Reader
 	useLargeBuffer bool
 
@@ -91,9 +95,11 @@ type Tail struct {
 	tomb.Tomb // provides: Done, Kill, Dying
 	dropCnt   int
 
-	lk sync.Mutex
+	lk   sync.Mutex
+	fdMu sync.Mutex
 
 	FileDeletedCh chan struct{}
+	deletedOnce   sync.Once
 
 	linePool sync.Pool
 
@@ -143,11 +149,15 @@ func TailFile(filename string, config Config) (*Tail, error) {
 
 	if t.MustExist {
 		var err error
-		t.file, err = OpenFile(t.Filename)
+		t.file, err = OpenFile(t.Filename, config.LinkMode)
 		if err != nil {
 			return nil, err
 		}
 		OpenFileCount.Add(1)
+		if t.opened, err = t.file.Stat(); err != nil {
+			t.CloseFile()
+			return nil, err
+		}
 	}
 
 	if !config.ReOpen {
@@ -209,6 +219,12 @@ func (tail *Tail) IsFileClosed() bool {
 }
 
 func (tail *Tail) CloseFile() {
+	tail.fdMu.Lock()
+	defer tail.fdMu.Unlock()
+	tail.closeFile()
+}
+
+func (tail *Tail) closeFile() {
 	if tail.file != nil {
 		tail.file.Close()
 		tail.file = nil
@@ -217,14 +233,46 @@ func (tail *Tail) CloseFile() {
 }
 
 func (tail *Tail) Reopen(resetOffset bool) error {
-	tail.CloseFile()
+	tail.fdMu.Lock()
+	defer tail.fdMu.Unlock()
+	return tail.reopen(resetOffset, true)
+}
+
+func (tail *Tail) ReopenIfClosed() error {
+	tail.fdMu.Lock()
+	defer tail.fdMu.Unlock()
+	if tail.file != nil {
+		return nil
+	}
+	return tail.reopen(false, tail.ReOpen)
+}
+
+func (tail *Tail) restartTruncated() error {
+	tail.fdMu.Lock()
+	defer tail.fdMu.Unlock()
+	if tail.file == nil {
+		return tail.reopen(true, tail.ReOpen)
+	}
+	return tail.seekTo(SeekInfo{Offset: 0, Whence: io.SeekStart})
+}
+
+func (tail *Tail) notifyDeleted() {
+	tail.deletedOnce.Do(func() { close(tail.FileDeletedCh) })
+}
+
+func (tail *Tail) reopen(resetOffset, waitForFile bool) error {
+	tail.closeFile()
 	for {
 		var err error
-		tail.file, err = OpenFile(tail.Filename)
+		tail.file, err = OpenFile(tail.Filename, tail.LinkMode)
 		if resetOffset {
 			tail.curOffset = 0
 		}
 		if err != nil {
+			if os.IsNotExist(err) && !waitForFile {
+				tail.notifyDeleted()
+				return ErrDeletedNotReOpen
+			}
 			if os.IsNotExist(err) {
 				tail.Logger.Debugf("Waiting for %s to appear...", tail.Filename)
 				if err := tail.watcher.BlockUntilExists(&tail.Tomb); err != nil {
@@ -240,6 +288,18 @@ func (tail *Tail) Reopen(resetOffset bool) error {
 		break
 	}
 	OpenFileCount.Add(1)
+
+	info, err := tail.file.Stat()
+	if err != nil {
+		tail.closeFile()
+		return fmt.Errorf("unable to stat %s on reopen: %w", tail.Filename, err)
+	}
+	if !resetOffset && tail.opened != nil && !os.SameFile(info, tail.opened) {
+		tail.closeFile()
+		tail.notifyDeleted()
+		return fmt.Errorf("%s was replaced while its file descriptor was released", tail.Filename)
+	}
+	tail.opened = info
 
 	tail.openReader()
 	if !resetOffset && tail.curOffset > 0 {
@@ -519,7 +579,7 @@ func (tail *Tail) tailFileSync() {
 			err := tail.waitForChanges()
 			if err != nil {
 				if err == ErrDeletedNotReOpen {
-					close(tail.FileDeletedCh)
+					tail.notifyDeleted()
 					for {
 						line, errReadLine := tail.readLine()
 						if errReadLine == nil {
@@ -589,14 +649,8 @@ func (tail *Tail) waitForChanges() error {
 			return ErrDeletedNotReOpen
 		}
 	case <-tail.changes.Truncated:
-		// Always reopen truncated files (Follow is true)
-		tail.Logger.Infof("Re-opening truncated file %s ...", tail.Filename)
-		if err := tail.Reopen(true); err != nil {
-			return err
-		}
-		tail.Logger.Debugf("Successfully reopened truncated %s", tail.Filename)
-		tail.openReader()
-		return nil
+		tail.Logger.Infof("Reading truncated file %s from the start ...", tail.Filename)
+		return tail.restartTruncated()
 	case <-tail.Dying():
 		return ErrStop
 	}

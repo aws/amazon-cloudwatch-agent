@@ -1035,6 +1035,14 @@
                       "fd_release"
                     ]
                   },
+                  "follow_symlinks": {
+                    "description": "Which symbolic links in file_path are followed. trusted follows links that root owns, and other links only when their owner can read the target. never follows no links.",
+                    "type": "string",
+                    "enum": [
+                      "trusted",
+                      "never"
+                    ]
+                  },
                   "blacklist": {
                     "type": "string",
                     "minLength": 1,

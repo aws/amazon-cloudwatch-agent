@@ -38,7 +38,7 @@ func TestFileRangeManager(t *testing.T) {
 					SaveInterval:      time.Millisecond,
 					MaxPersistedItems: 5,
 				},
-				wantFilePath:        filepath.Join(tmpDir, "test_prefix_valid.log"),
+				wantFilePath:        filepath.Join(tmpDir, "test_prefix_valid.log_95c1522cd3e31a3d81731ab1a8d4711b"),
 				wantQueueSize:       10,
 				wantSaveInterval:    time.Millisecond,
 				wantMaxPersistItems: 5,
@@ -116,6 +116,199 @@ func TestFileRangeManager(t *testing.T) {
 		assert.Equal(t, RangeList{
 			Range{start: 100, end: 1056},
 			Range{start: 1640, end: 2760},
+		}, got)
+	})
+	t.Run("Restore/NameMismatch", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "a/b", MaxPersistedItems: 10}
+		manager := NewFileRangeManager(cfg)
+		assert.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte("2760\na_b\n0-2760"), FileMode))
+		got, err := manager.Restore()
+		assert.ErrorIs(t, err, errStateNameMismatch)
+		assert.NotNil(t, got)
+		assert.Len(t, got, 0)
+		assert.EqualValues(t, 0, got.Last().EndOffset())
+	})
+	t.Run("Restore/Legacy/Copies", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "a/b", MaxPersistedItems: 10}
+		content := []byte("2760\na/b\n100-1056,1640-2760")
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), content, FileMode))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.Equal(t, RangeList{
+			Range{start: 100, end: 1056},
+			Range{start: 1640, end: 2760},
+		}, got)
+		copied, err := os.ReadFile(cfg.StateFilePath())
+		assert.NoError(t, err)
+		assert.Equal(t, content, copied)
+		kept, err := os.ReadFile(cfg.legacyStateFilePath())
+		assert.NoError(t, err)
+		assert.Equal(t, content, kept)
+		got, err = NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+	})
+	t.Run("Restore/Legacy/OtherName", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "a/b", MaxPersistedItems: 10}
+		content := []byte("2760\na_b\n0-2760")
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), content, FileMode))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		assert.Len(t, got, 0)
+		assert.NoFileExists(t, cfg.StateFilePath())
+		kept, err := os.ReadFile(cfg.legacyStateFilePath())
+		assert.NoError(t, err)
+		assert.Equal(t, content, kept)
+
+		other := ManagerConfig{StateFileDir: tmpDir, Name: "a_b", MaxPersistedItems: 10}
+		assert.Equal(t, cfg.legacyStateFilePath(), other.legacyStateFilePath())
+		got, err = NewFileRangeManager(other).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+		assert.FileExists(t, other.StateFilePath())
+	})
+	t.Run("Restore/Legacy/OlderThanCurrent", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "valid.log", MaxPersistedItems: 10}
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("100\nvalid.log\n0-100"), FileMode))
+		setModTime(t, cfg.legacyStateFilePath(), -time.Hour)
+		assert.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte("2760\nvalid.log\n0-2760"), FileMode))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+		assert.FileExists(t, cfg.legacyStateFilePath())
+	})
+	t.Run("Restore/Legacy/NewerThanCurrent", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "valid.log", MaxPersistedItems: 10}
+		assert.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte("1024\nvalid.log\n0-1024"), FileMode))
+		setModTime(t, cfg.StateFilePath(), -time.Hour)
+		content := []byte("9000\nvalid.log\n0-9000")
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), content, FileMode))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 9000, got.Last().EndOffset())
+		copied, err := os.ReadFile(cfg.StateFilePath())
+		assert.NoError(t, err)
+		assert.Equal(t, content, copied)
+	})
+	t.Run("Restore/Legacy/NewerThanCurrentOtherName", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "a/b", MaxPersistedItems: 10}
+		assert.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte("1024\na/b\n0-1024"), FileMode))
+		setModTime(t, cfg.StateFilePath(), -time.Hour)
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("9000\na_b\n0-9000"), FileMode))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 1024, got.Last().EndOffset())
+	})
+	t.Run("Restore/Legacy/WriteFails", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "valid.log", MaxPersistedItems: 10}
+		assert.NoError(t, os.Mkdir(cfg.StateFilePath(), 0755))
+		setModTime(t, cfg.StateFilePath(), -time.Hour)
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("2760\nvalid.log\n0-2760"), FileMode))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+		assert.DirExists(t, cfg.StateFilePath())
+		assert.NoError(t, os.Remove(cfg.StateFilePath()))
+		got, err = NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+		assert.FileExists(t, cfg.StateFilePath())
+	})
+	t.Run("Restore/Legacy/Tie", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "valid.log", MaxPersistedItems: 10}
+		assert.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte("1024\nvalid.log\n0-1024"), FileMode))
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("900\nvalid.log\n0-900"), FileMode))
+		mtime := time.Now().Add(-time.Hour)
+		assert.NoError(t, os.Chtimes(cfg.StateFilePath(), mtime, mtime))
+		assert.NoError(t, os.Chtimes(cfg.legacyStateFilePath(), mtime, mtime))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 900, got.Last().EndOffset())
+	})
+	t.Run("Restore/Legacy/LegacyName", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "group_stream_channel", LegacyName: "group", MaxPersistedItems: 10}
+		legacy := []byte("2760\ngroup")
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), legacy, FileMode))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+		copied, err := os.ReadFile(cfg.StateFilePath())
+		assert.NoError(t, err)
+		assert.Equal(t, "2760\ngroup_stream_channel", string(copied))
+		kept, err := os.ReadFile(cfg.legacyStateFilePath())
+		assert.NoError(t, err)
+		assert.Equal(t, legacy, kept)
+		got, err = NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+	})
+	t.Run("Restore/Legacy/LegacyNameRejected", func(t *testing.T) {
+		t.Parallel()
+		testCases := map[string]struct {
+			legacyName string
+			content    string
+			current    bool
+		}{
+			"WithRanges":  {legacyName: "group", content: "2760\ngroup\n0-2760"},
+			"NotSet":      {content: "2760\ngroup"},
+			"OtherGroup":  {legacyName: "group", content: "2760\nother"},
+			"CurrentPath": {legacyName: "group", content: "2760\ngroup", current: true},
+		}
+		for name, testCase := range testCases {
+			t.Run(name, func(t *testing.T) {
+				tmpDir := t.TempDir()
+				cfg := ManagerConfig{StateFileDir: tmpDir, Name: "group_stream_channel", LegacyName: testCase.legacyName}
+				path := cfg.legacyStateFilePath()
+				if testCase.current {
+					path = cfg.StateFilePath()
+				}
+				assert.NoError(t, os.WriteFile(path, []byte(testCase.content), FileMode))
+				got, err := NewFileRangeManager(cfg).Restore()
+				assert.Error(t, err)
+				assert.Len(t, got, 0)
+			})
+		}
+	})
+	t.Run("Restore/Legacy/LegacyNameUnsetEmptyLine", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "group_stream_channel"}
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("2760\n"), FileMode))
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+		copied, err := os.ReadFile(cfg.StateFilePath())
+		assert.NoError(t, err)
+		assert.Equal(t, "2760\n", string(copied))
+	})
+	t.Run("Restore/NoNameLine", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "valid.log"}
+		manager := NewFileRangeManager(cfg)
+		assert.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte("2760"), FileMode))
+		got, err := manager.Restore()
+		assert.NoError(t, err)
+		assert.Equal(t, RangeList{
+			Range{start: 0, end: 2760},
 		}, got)
 	})
 	t.Run("Restore/ReplacesExistingTree", func(t *testing.T) {
@@ -362,6 +555,58 @@ func TestFileRangeManager(t *testing.T) {
 		_, err = os.Stat(cfg.StateFilePath())
 		assert.True(t, os.IsNotExist(err))
 	})
+	t.Run("Run/Notification/Delete/Legacy", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "a/b", MaxPersistedItems: 10}
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("1024\na/b\n0-1024"), FileMode))
+		manager := NewFileRangeManager(cfg)
+		_, err := manager.Restore()
+		assert.NoError(t, err)
+
+		notification := Notification{
+			Delete: make(chan struct{}),
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			manager.Run(notification)
+		}()
+		close(notification.Delete)
+		wg.Wait()
+
+		assert.NoFileExists(t, cfg.StateFilePath())
+		assert.NoFileExists(t, cfg.legacyStateFilePath())
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		assert.Len(t, got, 0)
+	})
+	t.Run("Run/Notification/Delete/LegacyOtherName", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "a/b", MaxPersistedItems: 10}
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("1024\na_b\n0-1024"), FileMode))
+		assert.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte("200\na/b\n0-200"), FileMode))
+		manager := NewFileRangeManager(cfg)
+
+		notification := Notification{
+			Delete: make(chan struct{}),
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			manager.Run(notification)
+		}()
+		close(notification.Delete)
+		wg.Wait()
+
+		assert.NoFileExists(t, cfg.StateFilePath())
+		assert.FileExists(t, cfg.legacyStateFilePath())
+	})
 	t.Run("Run/Notification/Done", func(t *testing.T) {
 		t.Parallel()
 		tmpDir := t.TempDir()
@@ -432,6 +677,87 @@ func TestFileRangeManager(t *testing.T) {
 		assert.Equal(t, RangeList{
 			Range{start: 0, end: 100},
 		}, restored)
+	})
+	t.Run("Truncation/RemovesLegacy", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "truncate.log", MaxPersistedItems: 10}
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("200\ntruncate.log\n0-200"), FileMode))
+		manager := NewFileRangeManager(cfg)
+		restored, err := manager.Restore()
+		assert.NoError(t, err)
+
+		notification := Notification{
+			Done: make(chan struct{}),
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			manager.Run(notification)
+		}()
+
+		r := Range{}
+		r.SetInt64(0, restored.Last().EndOffsetInt64())
+		r.Shift(300)
+		manager.Enqueue(r)
+		time.Sleep(2 * defaultSaveInterval)
+		assert.FileExists(t, cfg.legacyStateFilePath())
+
+		r.Shift(100)
+		manager.Enqueue(r)
+		assert.Eventually(t, func() bool {
+			_, err := os.Stat(cfg.legacyStateFilePath())
+			return os.IsNotExist(err)
+		}, time.Second, 10*time.Millisecond)
+		time.Sleep(2 * defaultSaveInterval)
+		close(notification.Done)
+		wg.Wait()
+
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.Equal(t, RangeList{
+			Range{start: 0, end: 100},
+		}, got)
+	})
+	t.Run("Truncation/KeepLegacyOnTruncation", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "events", MaxPersistedItems: 10, KeepLegacyOnTruncation: true}
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), []byte("200\nevents\n0-200"), FileMode))
+		manager := NewFileRangeManager(cfg)
+		restored, err := manager.Restore()
+		assert.NoError(t, err)
+
+		notification := Notification{
+			Done: make(chan struct{}),
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			manager.Run(notification)
+		}()
+
+		r := Range{}
+		r.SetInt64(0, restored.Last().EndOffsetInt64())
+		r.Shift(300)
+		manager.Enqueue(r)
+		time.Sleep(2 * defaultSaveInterval)
+		r.Shift(100)
+		manager.Enqueue(r)
+		time.Sleep(2 * defaultSaveInterval)
+		close(notification.Done)
+		wg.Wait()
+
+		assert.FileExists(t, cfg.legacyStateFilePath())
+		got, err := NewFileRangeManager(cfg).Restore()
+		assert.NoError(t, err)
+		assert.Equal(t, RangeList{
+			Range{start: 0, end: 100},
+		}, got)
 	})
 }
 
@@ -519,4 +845,10 @@ func buildTestRanges(t *testing.T, start, end uint64, maxChunkSize int) RangeLis
 		chunks[i], chunks[j] = chunks[j], chunks[i]
 	})
 	return chunks
+}
+
+func setModTime(t *testing.T, path string, d time.Duration) {
+	t.Helper()
+	mtime := time.Now().Add(d)
+	assert.NoError(t, os.Chtimes(path, mtime, mtime))
 }

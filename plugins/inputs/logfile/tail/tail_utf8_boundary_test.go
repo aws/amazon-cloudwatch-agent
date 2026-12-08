@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/constants"
 )
 
@@ -415,7 +416,7 @@ func TestUTF8BoundaryBackoffsCounter(t *testing.T) {
 // those paths without a live tailer goroutine racing their state.
 func newBareTail(t *testing.T, filename string, maxLineSize int) *Tail {
 	t.Helper()
-	f, err := OpenFile(filename)
+	f, err := OpenFile(filename, fileopen.Trusted)
 	require.NoError(t, err)
 	tail := &Tail{
 		Filename: filename,

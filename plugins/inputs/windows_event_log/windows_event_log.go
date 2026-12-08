@@ -7,49 +7,20 @@
 package windows_event_log
 
 import (
-	"errors"
-	"os"
 	"sync"
 	"time"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/plugins/inputs"
 
-	"github.com/aws/amazon-cloudwatch-agent/internal/logscommon"
 	"github.com/aws/amazon-cloudwatch-agent/internal/state"
 	"github.com/aws/amazon-cloudwatch-agent/logs"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/windows_event_log/wineventlog"
 )
 
-const (
-	forcePullInterval = 250 * time.Millisecond
-	stateQueueSize    = 100
-)
+const forcePullInterval = 250 * time.Millisecond
 
 var startOnlyOnce sync.Once
-
-type EventConfig struct {
-	Name          string                     `toml:"event_name"`
-	Levels        []string                   `toml:"event_levels"`
-	EventIDs      []int                      `toml:"event_ids"`
-	Filters       []*wineventlog.EventFilter `toml:"filters"`
-	RenderFormat  string                     `toml:"event_format"`
-	BatchReadSize int                        `toml:"batch_read_size"`
-	LogGroupName  string                     `toml:"log_group_name"`
-	LogStreamName string                     `toml:"log_stream_name"`
-	LogGroupClass string                     `toml:"log_group_class"`
-	Destination   string                     `toml:"destination"`
-	Retention     int32                      `toml:"retention_in_days"`
-}
-type Plugin struct {
-	FileStateFolder string          `toml:"file_state_folder"`
-	Events          []EventConfig   `toml:"event_config"`
-	Destination     string          `toml:"destination"`
-	MaxPersistState int             `toml:"max_persist_state"`
-	Log             telegraf.Logger `toml:"-"`
-
-	newEvents []logs.LogSrc
-}
 
 func (s *Plugin) Description() string {
 	return "A plugin to collect Windows event logs"
@@ -92,15 +63,14 @@ func (s *Plugin) Start(acc telegraf.Accumulator) error {
 		return nil
 	}
 
+	stateManagerCfgs, err := getStateManagerConfigs(s)
+	if err != nil {
+		return err
+	}
+
 	monitor := newServiceMonitor()
-	for _, eventConfig := range s.Events {
-		// Assume no 2 EventConfigs have the same combination of:
-		// LogGroupName, LogStreamName, Name.
-		stateManagerCfg, err := getStateManagerConfig(s, &eventConfig)
-		if err != nil {
-			return err
-		}
-		stateManager := state.NewFileRangeManager(stateManagerCfg)
+	for i, eventConfig := range s.Events {
+		stateManager := state.NewFileRangeManager(stateManagerCfgs[i])
 		destination := eventConfig.Destination
 		if destination == "" {
 			destination = s.Destination
@@ -119,8 +89,7 @@ func (s *Plugin) Start(acc telegraf.Accumulator) error {
 			eventConfig.Retention,
 			eventConfig.LogGroupClass,
 		)
-		err = eventLog.Init()
-		if err != nil {
+		if err := eventLog.Init(); err != nil {
 			return err
 		}
 		monitor.addListener(eventLog.ResubscribeCh())
@@ -128,26 +97,6 @@ func (s *Plugin) Start(acc telegraf.Accumulator) error {
 	}
 	go monitor.start()
 	return nil
-}
-
-// getStateManagerConfig returns a state.ManagerConfig with a unique name for a given EventConfig and windows event
-// log specific prefix.
-func getStateManagerConfig(plugin *Plugin, ec *EventConfig) (state.ManagerConfig, error) {
-	var cfg state.ManagerConfig
-	if plugin.FileStateFolder == "" {
-		return cfg, errors.New("empty FileStateFolder")
-	}
-	err := os.MkdirAll(plugin.FileStateFolder, 0755)
-	if err != nil {
-		return cfg, err
-	}
-	return state.ManagerConfig{
-		StateFileDir:      plugin.FileStateFolder,
-		StateFilePrefix:   logscommon.WindowsEventLogPrefix,
-		Name:              ec.LogGroupName + "_" + ec.LogStreamName + "_" + ec.Name,
-		QueueSize:         stateQueueSize,
-		MaxPersistedItems: max(1, plugin.MaxPersistState),
-	}, nil
 }
 
 func (s *Plugin) Stop() {
