@@ -85,9 +85,17 @@ func toCredential(u *user.User) (*subprocess.Credential, error) {
 	return credential, nil
 }
 
+// parseID parses a user or group ID. It accepts only IDs from 0 to math.MaxInt32, so the ID
+// also fits the int that os.Chown takes on every platform.
 func parseID(s string) (uint32, error) {
-	id, err := strconv.ParseUint(s, 10, 32)
-	return uint32(id), err
+	id, err := strconv.ParseInt(s, 10, 32)
+	if err != nil {
+		return 0, err
+	}
+	if id < 0 {
+		return 0, fmt.Errorf("negative id %d", id)
+	}
+	return uint32(id), nil
 }
 
 // warnIfUnreadable logs a warning for each file the subprocess opens that the credential cannot

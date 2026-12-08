@@ -124,6 +124,12 @@ func TestToCredentialRejectsInvalidIDs(t *testing.T) {
 	require.Error(t, err)
 	_, err = toCredential(&user.User{Username: "x", Uid: "5", Gid: "0"})
 	require.Error(t, err)
+	_, err = toCredential(&user.User{Username: "x", Uid: "2147483648", Gid: "5"})
+	require.Error(t, err)
+
+	credential, err := toCredential(&user.User{Username: "x", Uid: "2147483647", Gid: "5"})
+	require.NoError(t, err)
+	require.Equal(t, uint32(2147483647), credential.UID)
 }
 
 func TestReadableBy(t *testing.T) {
