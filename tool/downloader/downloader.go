@@ -18,6 +18,7 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent/cfg/commonconfig"
 	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
 	"github.com/aws/amazon-cloudwatch-agent/internal/constants"
+	"github.com/aws/amazon-cloudwatch-agent/internal/util/translatedconfig"
 	translatorconfig "github.com/aws/amazon-cloudwatch-agent/translator/config"
 	"github.com/aws/amazon-cloudwatch-agent/translator/util"
 )
@@ -30,8 +31,17 @@ const (
 	locationSeparator = ":"
 )
 
+var beforeTmpWrite = func(string) {}
+
 func RunDownloaderFromFlags(flags map[string]*string) error {
 	log.SetOutput(os.Stdout)
+
+	if action, ok := flags["user-action"]; ok && action != nil && *action != "" {
+		return RunUserAction(*action)
+	}
+	if chmod, ok := flags["chmod-generated"]; ok && chmod != nil && *chmod == "true" {
+		return ChmodGenerated()
+	}
 
 	return RunDownloader(
 		*flags["mode"],
@@ -139,10 +149,15 @@ func RunDownloader(mode, downloadLocation, outputDir, inputConfig, multiConfig s
 		return fmt.Errorf("fail to fetch/remove json config: %v", err)
 	}
 
+	if err := stageUser(multiConfig, outputFilePath, config); err != nil {
+		return fmt.Errorf("failed to stage run user: %v", err)
+	}
+
 	if multiConfig != "remove" {
 		outputPath := filepath.Join(outputDir, outputFilePath+constants.FileSuffixTmp)
+		beforeTmpWrite(outputPath)
 		// #nosec G306 - customers may need to be able to read the config file that the downloader downloaded for them
-		if err := os.WriteFile(outputPath, []byte(config), 0644); err != nil {
+		if err := translatedconfig.WriteFile(outputPath, []byte(config), 0644); err != nil {
 			return fmt.Errorf("failed to write the json file %v: %v", outputPath, err)
 		}
 	} else {

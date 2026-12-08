@@ -13,6 +13,22 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent/extension/agenthealth/handler/stats/agent"
 )
 
+func TestFlagStatsLinkFlags(t *testing.T) {
+	fs := agent.UsageFlags()
+	fs.Reset()
+	t.Cleanup(fs.Reset)
+	p := &flagStats{flagSet: fs, intervalStats: newIntervalStats(time.Hour)}
+	p.update()
+	assert.Nil(t, p.getStats().SymlinkDenied)
+	assert.Nil(t, p.getStats().HardlinkSuspect)
+	fs.Set(agent.FlagSymlinkDenied)
+	fs.Set(agent.FlagHardlinkSuspect)
+	p.update()
+	got := p.getStats()
+	assert.Equal(t, 1, *got.SymlinkDenied)
+	assert.Equal(t, 1, *got.HardlinkSuspect)
+}
+
 func TestFlagStats(t *testing.T) {
 	t.Skip("stat provider tests are flaky. disable until fix is available")
 	t.Setenv(envconfig.RunInContainer, envconfig.TrueValue)

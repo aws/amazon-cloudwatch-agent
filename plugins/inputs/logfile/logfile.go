@@ -4,6 +4,7 @@
 package logfile
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/influxdata/telegraf/plugins/inputs"
 
 	"github.com/aws/amazon-cloudwatch-agent/extension/entitystore"
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 	"github.com/aws/amazon-cloudwatch-agent/internal/logscommon"
 	"github.com/aws/amazon-cloudwatch-agent/internal/state"
 	"github.com/aws/amazon-cloudwatch-agent/logs"
@@ -39,6 +41,7 @@ type LogFile struct {
 	done              chan struct{}
 	removeTailerSrcCh chan *tailerSrc
 	started           bool
+	links             *linkChecker
 }
 
 var _ logs.LogCollection = (*LogFile)(nil)
@@ -157,6 +160,7 @@ func (t *LogFile) FindLogSrc() []logs.LogSrc {
 	var srcs []logs.LogSrc
 
 	t.cleanUpStoppedTailerSrc()
+	t.linkPolicy().startPass()
 
 	es := entitystore.GetEntityStore()
 
@@ -233,13 +237,18 @@ func (t *LogFile) FindLogSrc() []logs.LogSrc {
 					// UTF-16. Declared non-UTF-8 encodings (Shift-JIS, GBK,
 					// ...) are decoded later in tailersrc.go and must keep
 					// raw byte cuts.
-					IsUTF8: fileconfig.Enc == nil && !isutf16,
+					IsUTF8:   fileconfig.Enc == nil && !isutf16,
+					LinkMode: fileconfig.LinkMode,
 				})
 
-			if err != nil {
+			if errors.Is(err, fileopen.ErrRefused) {
+				t.linkPolicy().report(filename, err)
+				continue
+			} else if err != nil {
 				t.Log.Errorf("Failed to tail file %v with error: %v", filename, err)
 				continue
 			}
+			reportHardlink(filename)
 
 			var mlCheck func(string) bool
 			if fileconfig.MultiLineStartPattern != "" {
@@ -327,6 +336,9 @@ func (t *LogFile) getTargetFiles(fileconfig *FileConfig) ([]string, error) {
 		if blacklistP != nil && blacklistP.MatchString(fileBaseName) {
 			continue
 		}
+		if !t.linkPolicy().allowed(matchedFileName, matchedFileInfo, fileconfig.LinkMode) {
+			continue
+		}
 		if !fileconfig.PublishMultiLogs {
 			if targetFileName == "" || matchedFileInfo.ModTime().After(targetModTime) {
 				targetFileName = matchedFileName
@@ -343,6 +355,13 @@ func (t *LogFile) getTargetFiles(fileconfig *FileConfig) ([]string, error) {
 	}
 
 	return targetFileList, nil
+}
+
+func (t *LogFile) linkPolicy() *linkChecker {
+	if t.links == nil {
+		t.links = newLinkChecker()
+	}
+	return t.links
 }
 
 func (t *LogFile) cleanupStateFolder() {
@@ -396,21 +415,29 @@ func (t *LogFile) cleanUpStoppedTailerSrc() {
 	}
 }
 
-// Compressed file should be skipped.
-// This func is to determine whether the file is compressed or not based on the file name suffix.
-func isCompressedFile(filename string) bool {
-	suffix := filepath.Ext(filename)
-	switch suffix {
-	case
-		".tar",
-		".zst",
-		".gz",
-		".zip",
-		".bz2",
-		".rar":
-		return true
+// compressedSuffixes are file name extensions of compressed files, which are skipped.
+var compressedSuffixes = map[string]struct{}{
+	".tar": {},
+	".zst": {},
+	".gz":  {},
+	".zip": {},
+	".bz2": {},
+	".rar": {},
+}
+
+// RegisterCompressedSuffix adds a single file extension, such as ".xz", to the compressed suffixes.
+func RegisterCompressedSuffix(suffix string) {
+	suffix = strings.ToLower(suffix)
+	if len(suffix) < 2 || filepath.Ext(suffix) != suffix {
+		panic(fmt.Sprintf("logfile: invalid compressed file suffix %q", suffix))
 	}
-	return false
+	compressedSuffixes[suffix] = struct{}{}
+}
+
+// isCompressedFile reports whether the file name has a compressed file suffix.
+func isCompressedFile(filename string) bool {
+	_, ok := compressedSuffixes[filepath.Ext(filename)]
+	return ok
 }
 
 func generateLogGroupName(fileName string) string {

@@ -193,6 +193,41 @@ func TestCompressedFile(t *testing.T) {
 	assert.True(t, compressed, "This should be a compressed file.")
 }
 
+func TestCompressedFileBuiltInSuffixes(t *testing.T) {
+	for _, suffix := range []string{".tar", ".zst", ".gz", ".zip", ".bz2", ".rar"} {
+		assert.True(t, isCompressedFile("/tmp/logfile.log"+suffix), suffix)
+	}
+	for _, name := range []string{"/tmp/logfile.log", "/tmp/logfile.log.GZ", "/tmp/logfile.gz.log", "/tmp/logfile"} {
+		assert.False(t, isCompressedFile(name), name)
+	}
+}
+
+func TestRegisterCompressedSuffix(t *testing.T) {
+	t.Cleanup(func() {
+		delete(compressedSuffixes, ".foo")
+		delete(compressedSuffixes, ".bar")
+	})
+
+	assert.False(t, isCompressedFile("/tmp/logfile.log.foo"))
+	RegisterCompressedSuffix(".foo")
+	assert.True(t, isCompressedFile("/tmp/logfile.log.foo"))
+	assert.True(t, isCompressedFile("/tmp/logfile.2024-01-01-00.foo"))
+	assert.True(t, isCompressedFile("/tmp/logfile.2024-01-01-00.baz.foo"))
+	assert.False(t, isCompressedFile("/tmp/logfile.log.baz"))
+	assert.True(t, isCompressedFile("/tmp/logfile.log.gz"))
+
+	RegisterCompressedSuffix(".BAR")
+	assert.True(t, isCompressedFile("/tmp/logfile.log.bar"))
+}
+
+func TestRegisterCompressedSuffixInvalid(t *testing.T) {
+	n := len(compressedSuffixes)
+	for _, suffix := range []string{"", ".", "foo", "FOO", ".baz.foo", "a/b", ".a/b", "foo."} {
+		assert.Panics(t, func() { RegisterCompressedSuffix(suffix) }, suffix)
+	}
+	assert.Len(t, compressedSuffixes, n)
+}
+
 func TestMultipleFilesForSameConfig(t *testing.T) {
 	multilineWaitPeriod = 10 * time.Millisecond
 
@@ -781,7 +816,7 @@ func TestLogsFileWithRangeNoGaps(t *testing.T) {
 	stateFile, err := os.OpenFile(stateFileName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	require.NoError(t, err)
 	// The ranges here are to mimic log lines that have already been sent
-	stateFile.WriteString("19\ntest\n0-19")
+	stateFile.WriteString("19\n" + tmpfile.Name() + "\n0-19")
 	defer os.Remove(stateFileName)
 
 	_, err = tmpfile.WriteString(logEntryString)
@@ -833,7 +868,7 @@ func TestLogsFileWithRangeGaps(t *testing.T) {
 	stateFile, err := os.OpenFile(stateFileName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	require.NoError(t, err)
 	// The ranges here are to mimic log lines that have already been sent
-	stateFile.WriteString("19\ntest\n0-6,14-19")
+	stateFile.WriteString("19\n" + tmpfile.Name() + "\n0-6,14-19")
 	defer os.Remove(stateFileName)
 
 	_, err = tmpfile.WriteString(logEntryString)
@@ -903,7 +938,7 @@ func TestLogsFileWithEOFRangeGaps(t *testing.T) {
 	require.NoError(t, err)
 	// The ranges here are to mimic log lines that have already been sent
 	// along with an invalid range
-	stateFile.WriteString("200\ntest\n0-6,100-200")
+	stateFile.WriteString("200\n" + tmpfile.Name() + "\n0-6,100-200")
 	defer os.Remove(stateFileName)
 
 	_, err = tmpfile.WriteString(logEntryString)

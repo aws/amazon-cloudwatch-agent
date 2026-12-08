@@ -34,6 +34,9 @@ const (
 	flagEnhancedContainerInsights = "enhanced_container_insights"
 	flagSELinux                   = "selinux"
 	flagROSA                      = "rosa"
+	flagConfigUserSeed            = "config_user_seed"
+	flagConfigUserRecorded        = "config_user_recorded"
+	flagConfigUserMismatch        = "config_user_mismatch"
 	separator                     = " "
 
 	typeInputs     = "inputs"
@@ -160,6 +163,17 @@ func (ua *userAgent) SetComponents(otelCfg *otelcol.Config, telegrafCfg *telegra
 
 	if !ua.isRoot {
 		ua.inputs.Add(flagRunAsUser)
+	}
+
+	switch os.Getenv(envconfig.CWAGENT_CONFIG_USER_SEEDED) {
+	case "true":
+		ua.feature.Add(flagConfigUserSeed)
+	case "false":
+		ua.feature.Add(flagConfigUserRecorded)
+	}
+	if os.Getenv(envconfig.CWAGENT_CONFIG_USER_MISMATCH) == "true" {
+		ua.feature.Add(flagConfigUserMismatch)
+		agent.UsageFlags().Set(agent.FlagConfigUserMismatch)
 	}
 
 	// Add ipv6 feature flag if dualstack endpoint is enabled

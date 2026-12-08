@@ -1,3 +1,4 @@
+
 Summary:    Amazon CloudWatch Agent
 Name:       amazon-cloudwatch-agent
 Version:    %{AGENT_VERSION}
@@ -48,6 +49,7 @@ ln -f -s /opt/aws/amazon-cloudwatch-agent/var ${RPM_BUILD_ROOT}/var/run/amazon/a
 %dir /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.d
 %dir /opt/aws/amazon-cloudwatch-agent/logs
 %dir /opt/aws/amazon-cloudwatch-agent/var
+%dir %attr(0755,root,root) /opt/aws/amazon-cloudwatch-agent/priv
 /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent
 /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
 /opt/aws/amazon-cloudwatch-agent/bin/CWAGENT_VERSION
@@ -79,6 +81,21 @@ if [ $1 -ge 2 ]; then
         /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a prep-restart
         /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a stop
     fi
+fi
+
+AGENTDIR=/opt/aws/amazon-cloudwatch-agent
+if [ -d "${AGENTDIR}/etc" ] && [ ! -e "${AGENTDIR}/priv/run-as-user" ]; then
+    rm -f "${AGENTDIR}/priv/etc-owner" >/dev/null 2>&1 || :
+    etc_uid=$(stat -c %u "${AGENTDIR}/etc" 2>/dev/null || ls -ldn "${AGENTDIR}/etc" 2>/dev/null | awk 'NR==1{print $3}') || etc_uid=""
+    case "${etc_uid}" in
+        "" | 0 | *[!0-9]*) ;;
+        *)
+            mkdir -p "${AGENTDIR}/priv" >/dev/null 2>&1 || :
+            printf '%s\n' "${etc_uid}" > "${AGENTDIR}/priv/etc-owner" 2>/dev/null || :
+            chown root "${AGENTDIR}/priv/etc-owner" >/dev/null 2>&1 || :
+            chmod 644 "${AGENTDIR}/priv/etc-owner" >/dev/null 2>&1 || :
+            ;;
+    esac
 fi
 
 if ! grep "^cwagent:" /etc/group >/dev/null 2>&1; then
