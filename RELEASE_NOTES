@@ -1,4 +1,26 @@
 ========================================================================
+Amazon CloudWatch Agent 1.300076.0 (2026-12-09)
+========================================================================
+New Features:
+* [Logs] Add the follow_symlinks option ("trusted", the default, or "never") and the CWAGENT_FOLLOW_SYMLINKS environment variable to control which symbolic links are followed when collecting log files; the agent logs a warning for each link it does not follow
+* [OpenTelemetry] Add the redaction processor to strip or mask sensitive attribute values in custom OpenTelemetry YAML configurations
+* [OpenTelemetry] Add the loadbalancing exporter to route all spans of a trace to the same downstream collector
+
+Enhancements:
+* [OpenTelemetry] BREAKING: Reject custom YAML that uses flatten_data in the transform processor or the Base64Decode OTTL function at startup; replace flatten_data with flatten.log and stop using Base64Decode
+* [OpenTelemetry] BREAKING: Keep a leading single underscore and consecutive underscores in Amazon Managed Service for Prometheus label names, so _foo no longer becomes key_foo; update queries, dashboards and alarms that use the old label names
+* [OpenTelemetry] BREAKING: Use the newer semantic convention attribute names on Zipkin and Jaeger spans; update queries and alarms that use the old attribute names
+* [OpenTelemetry] BREAKING: OTTL-based processors and connectors (filter, transform, signal_to_metrics) default error_mode to ignore instead of propagate in custom YAML; set error_mode: propagate to keep the old behavior
+* [OpenTelemetry] BREAKING: The eks resource detector returns an error when KUBERNETES_SERVICE_HOST/PORT are set but the in-cluster client cannot be built; in custom YAML set ignore_detector_errors: true on the resourcedetection processor to keep starting
+* [OpenTelemetry] Upgrade OpenTelemetry dependencies to v0.165.1
+* [Agent] Update how amazon-cloudwatch-agent-ctl handles run_as_user: the agent keeps its run user across configuration changes, uninstall, downgrade and reinstall, and logs a warning when a configuration asks for a different run user
+
+Bug Fixes:
+* [Logs] Fix service.name and deployment.environment entity values missing from log batches after the first one for a log stream
+* [Agent] Only stop the agent on service controller requests when it runs as a Windows service
+* [DatabaseInsights] Re-check for pg_store_plans so PostgreSQL plan lookups resume
+
+========================================================================
 Amazon CloudWatch Agent 1.300075.0 (2026-11-06)
 ========================================================================
 New Features:
