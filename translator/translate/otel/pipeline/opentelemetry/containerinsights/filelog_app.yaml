@@ -11,7 +11,11 @@ receivers:
     include_file_path: true
     max_concurrent_files: 100
     operators:
+    # The file path is the same for every line of a file, so cache the parsed
+    # values per path. 1024 covers dense nodes with multi-container pods.
     - id: extract_metadata_from_filepath
+      cache:
+        size: 1024
       parse_from: attributes["log.file.path"]
       parse_to: resource
       regex: ^.*\/(?P<pod>[^_]+)_(?P<namespace>[^_]+)_(?P<container>.+)-[a-f0-9]{64}\.log$
