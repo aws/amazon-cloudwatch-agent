@@ -34,6 +34,16 @@ type Config struct {
 	RestartOnError       bool              `mapstructure:"restart_on_error"`
 	RestartDelay         *time.Duration    `mapstructure:"restart_delay"`
 	ShutdownTimeout      *time.Duration    `mapstructure:"shutdown_timeout"`
+	// Credential, when set, is the user and groups the subprocess runs as.
+	// It is applied on Linux only.
+	Credential *Credential `mapstructure:"-"`
+}
+
+// Credential is a user ID, primary group ID and supplementary group IDs.
+type Credential struct {
+	UID    uint32
+	GID    uint32
+	Groups []uint32
 }
 
 // Subprocess exported to be used by jmx metric receiver.
@@ -204,6 +214,7 @@ func (subprocess *Subprocess) run(ctx context.Context) {
 				subprocess.config.ExecutablePath,
 				subprocess.config.Args,
 				subprocess.envVars,
+				subprocess.config.Credential,
 			)
 
 			go collectStdout(bufio.NewScanner(stdout), subprocess.Stdout, subprocess.logger)
@@ -295,7 +306,7 @@ func sendToStdIn(contents string, writer io.Writer) error {
 	return err
 }
 
-func createCommand(execPath string, args, envVars []string) (*exec.Cmd, io.WriteCloser, io.ReadCloser) {
+func createCommand(execPath string, args, envVars []string, credential *Credential) (*exec.Cmd, io.WriteCloser, io.ReadCloser) {
 	cmd := exec.Command(execPath, args...)
 
 	var env []string
@@ -317,7 +328,7 @@ func createCommand(execPath string, args, envVars []string) (*exec.Cmd, io.Write
 	cmd.Stdout = outWriter
 	cmd.Stderr = outWriter
 
-	applyOSSpecificCmdModifications(cmd)
+	applyOSSpecificCmdModifications(cmd, credential)
 
 	return cmd, inWriter, outReader
 }

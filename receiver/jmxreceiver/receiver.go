@@ -64,9 +64,20 @@ func (jmx *jmxMetricReceiver) Start(ctx context.Context, host component.Host) er
 		return err
 	}
 
+	credential := subprocessCredential(jmx.logger)
+	warnIfUnreadable(jmx.logger, credential, jmx.config.subprocessFiles())
+
 	tmpFile, err := os.CreateTemp(os.TempDir(), "jmx-config-*.properties")
 	if err != nil {
 		return fmt.Errorf("failed to get tmp file for jmxreceiver config: %w", err)
+	}
+
+	if credential != nil {
+		if err = tmpFile.Chown(int(credential.UID), int(credential.GID)); err != nil {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpFile.Name())
+			return fmt.Errorf("failed to set owner of config file for jmxreceiver config: %w", err)
+		}
 	}
 
 	if _, err = tmpFile.WriteString(javaConfig); err != nil {
@@ -79,18 +90,7 @@ func (jmx *jmxMetricReceiver) Start(ctx context.Context, host component.Host) er
 	}
 
 	jmx.configFile = tmpFile.Name()
-	subprocessConfig := subprocess.Config{
-		ExecutablePath: "java",
-		Args:           append(jmx.config.parseProperties(jmx.logger), jmx.config.jarMainClass(), "-config", jmx.configFile),
-		EnvironmentVariables: map[string]string{
-			"CLASSPATH": jmx.config.parseClasspath(),
-			// Overwrite these environment variables to reduce attack surface
-			"JAVA_TOOL_OPTIONS": "",
-			"LD_PRELOAD":        "",
-		},
-	}
-
-	jmx.subprocess = subprocess.NewSubprocess(&subprocessConfig, jmx.logger)
+	jmx.subprocess = subprocess.NewSubprocess(jmx.subprocessConfig(credential), jmx.logger)
 
 	err = jmx.otlpReceiver.Start(ctx, host)
 	if err != nil {
@@ -116,6 +116,26 @@ func (jmx *jmxMetricReceiver) Start(ctx context.Context, host component.Host) er
 	}()
 
 	return jmx.subprocess.Start(ctx)
+}
+
+func (jmx *jmxMetricReceiver) subprocessConfig(credential *subprocess.Credential) *subprocess.Config {
+	args := []string{"-Djdk.serialFilter=" + serialFilter}
+	args = append(args, jmx.config.parseProperties(jmx.logger)...)
+	args = append(args, jmx.config.jarMainClass(), "-config", jmx.configFile)
+	return &subprocess.Config{
+		ExecutablePath: "java",
+		Args:           args,
+		EnvironmentVariables: map[string]string{
+			"CLASSPATH": jmx.config.parseClasspath(),
+			// Cleared so the inherited environment does not change how the JVM starts:
+			// the three *_OPTIONS variables would add to or override the JVM options above.
+			"JAVA_TOOL_OPTIONS": "",
+			"JDK_JAVA_OPTIONS":  "",
+			"_JAVA_OPTIONS":     "",
+			"LD_PRELOAD":        "",
+		},
+		Credential: credential,
+	}
 }
 
 func (jmx *jmxMetricReceiver) Shutdown(ctx context.Context) error {
