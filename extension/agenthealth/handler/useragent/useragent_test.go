@@ -373,3 +373,56 @@ func TestSetComponents_ReportsLegacyNamesForRenamedTypes(t *testing.T) {
 	assert.Equal(t, "processors:(cumulativetodelta deltatocumulative deltatorate metricstransform resourcedetection)", ua.processorsStr.Load())
 	assert.Equal(t, "outputs:(prometheusremotewrite spanmetrics)", ua.outputsStr.Load())
 }
+
+func TestConfigUserSignals(t *testing.T) {
+	cases := map[string]struct {
+		seeded   string
+		mismatch string
+		wantAny  []string
+		wantNone []string
+	}{
+		"recorded start, no mismatch": {
+			seeded:   "false",
+			mismatch: "",
+			wantAny:  []string{flagConfigUserRecorded},
+			wantNone: []string{flagConfigUserSeed, flagConfigUserMismatch},
+		},
+		"seeded start": {
+			seeded:   "true",
+			mismatch: "",
+			wantAny:  []string{flagConfigUserSeed},
+			wantNone: []string{flagConfigUserRecorded, flagConfigUserMismatch},
+		},
+		"mismatch set": {
+			seeded:   "false",
+			mismatch: "true",
+			wantAny:  []string{flagConfigUserRecorded, flagConfigUserMismatch},
+			wantNone: []string{flagConfigUserSeed},
+		},
+		"no launcher (env absent)": {
+			seeded:   "",
+			mismatch: "",
+			wantAny:  nil,
+			wantNone: []string{flagConfigUserSeed, flagConfigUserRecorded, flagConfigUserMismatch},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(envconfig.CWAGENT_CONFIG_USER_SEEDED, tc.seeded)
+			t.Setenv(envconfig.CWAGENT_CONFIG_USER_MISMATCH, tc.mismatch)
+			ua := newUserAgent()
+			ua.SetComponents(&otelcol.Config{}, &telegraf.Config{})
+			header := ua.Header(true)
+			for _, want := range tc.wantAny {
+				assert.Contains(t, header, want)
+			}
+			for _, none := range tc.wantNone {
+				assert.NotContains(t, header, none)
+			}
+			withoutUsage := ua.Header(false)
+			for _, f := range []string{flagConfigUserSeed, flagConfigUserRecorded, flagConfigUserMismatch} {
+				assert.NotContains(t, withoutUsage, f)
+			}
+		})
+	}
+}

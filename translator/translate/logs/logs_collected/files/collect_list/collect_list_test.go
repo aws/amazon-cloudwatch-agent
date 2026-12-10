@@ -21,6 +21,16 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/logs"
 )
 
+func TestFollowSymlinksRule(t *testing.T) {
+	r := new(FollowSymlinks)
+	key, val := r.ApplyRule(map[string]interface{}{"follow_symlinks": "never"})
+	assert.Equal(t, "follow_symlinks", key)
+	assert.Equal(t, "never", val)
+	key, val = r.ApplyRule(map[string]interface{}{"file_path": "/var/log/app.log"})
+	assert.Equal(t, "", key)
+	assert.Nil(t, val)
+}
+
 func TestFileConfig(t *testing.T) {
 	f := new(FileConfig)
 	var input interface{}

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/constants"
+	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/tail/watch"
 )
 
 const linesWrittenToFile int = 10
@@ -565,6 +566,138 @@ func TestDynamicBufferPersistentUpgrade(t *testing.T) {
 	assert.True(t, tail.useLargeBuffer, "Should maintain large buffer flag after reopen")
 }
 
+func TestReopenKeepsReleasedFile(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("first\n"), 0o600))
+	tail, err := TailFile(filename, Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tail.Stop()
+	select {
+	case line := <-tail.Lines:
+		assert.Equal(t, "first", line.Text)
+		tail.ReleaseLine(line)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for line")
+	}
+
+	tail.CloseFile()
+	require.NoError(t, tail.Reopen(false))
+	assert.False(t, tail.IsFileClosed())
+
+	tail.CloseFile()
+	require.NoError(t, os.Rename(filename, filename+".1"))
+	require.NoError(t, os.WriteFile(filename, []byte("other\n"), 0o600))
+	err = tail.Reopen(false)
+	assert.ErrorContains(t, err, "was replaced")
+	assert.True(t, tail.IsFileClosed())
+	select {
+	case <-tail.FileDeletedCh:
+	default:
+		t.Fatal("FileDeletedCh is open after the released file was replaced")
+	}
+	assert.ErrorContains(t, tail.Reopen(false), "was replaced")
+}
+
+func TestTruncationReadsSameFile(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("one line that is long enough\n"), 0o600))
+	tail, err := TailFile(filename, Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tail.Stop()
+	next := func() string {
+		select {
+		case line := <-tail.Lines:
+			defer tail.ReleaseLine(line)
+			return line.Text
+		case <-time.After(10 * time.Second):
+			t.Fatal("timeout waiting for line")
+			return ""
+		}
+	}
+	assert.Equal(t, "one line that is long enough", next())
+	descriptor := func() *os.File {
+		tail.fdMu.Lock()
+		defer tail.fdMu.Unlock()
+		return tail.file
+	}
+	before := descriptor()
+	require.NotNil(t, before)
+	time.Sleep(2 * watch.PollDuration)
+	require.NoError(t, os.Truncate(filename, 0))
+	time.Sleep(2 * watch.PollDuration)
+	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_APPEND, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("two\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	assert.Equal(t, "two", next())
+	assert.Same(t, before, descriptor(), "the truncation reopened the file instead of rewinding its descriptor")
+}
+
+func TestTruncationWhileFileReleased(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("one line that is long enough\n"), 0o600))
+	tail, err := TailFile(filename, Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tail.Stop()
+	next := func() string {
+		select {
+		case line, ok := <-tail.Lines:
+			if !ok {
+				t.Fatalf("tailer stopped: %v", tail.Err())
+			}
+			defer tail.ReleaseLine(line)
+			return line.Text
+		case <-time.After(10 * time.Second):
+			t.Fatal("timeout waiting for line")
+			return ""
+		}
+	}
+	assert.Equal(t, "one line that is long enough", next())
+	time.Sleep(2 * watch.PollDuration)
+	tail.CloseFile()
+	require.NoError(t, os.Truncate(filename, 0))
+	time.Sleep(2 * watch.PollDuration)
+	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_APPEND, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("two\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	assert.Equal(t, "two", next())
+}
+
+func TestDescriptorChangesAreSerialized(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("one\ntwo\n"), 0o600))
+	before := OpenFileCount.Load()
+	tail := &Tail{Filename: filename, Config: Config{Logger: &testLogger{}}}
+	require.NoError(t, tail.Reopen(true))
+
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				switch (g + i) % 3 {
+				case 0:
+					tail.CloseFile()
+				case 1:
+					assert.NoError(t, tail.ReopenIfClosed())
+				default:
+					assert.NoError(t, tail.restartTruncated())
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	require.NoError(t, tail.ReopenIfClosed())
+	assert.Equal(t, before+1, OpenFileCount.Load())
+	tail.CloseFile()
+	assert.Equal(t, before, OpenFileCount.Load())
+}
+
 // TestDynamicBufferMaxLineSizeLimit tests behavior when line exceeds MaxLineSize
 func TestDynamicBufferMaxLineSizeLimit(t *testing.T) {
 	tempDir := t.TempDir()
@@ -649,4 +782,44 @@ func TestDynamicBufferMultipleUpgrades(t *testing.T) {
 	// Verify buffer size didn't change (no double upgrade)
 	assert.Equal(t, constants.DefaultMaxEventSize, tail.reader.Size(), "Should maintain 1MB buffer")
 	assert.True(t, tail.useLargeBuffer, "Should continue using large buffer")
+}
+
+func TestReleasedDeletedFileDoesNotBlock(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("first\n"), 0o600))
+	tail := &Tail{
+		Filename:      filename,
+		Config:        Config{Logger: &testLogger{}},
+		FileDeletedCh: make(chan struct{}),
+		watcher:       watch.NewPollingFileWatcher(filename),
+	}
+	defer tail.Kill(nil)
+	require.NoError(t, tail.Reopen(true))
+	tail.CloseFile()
+	require.NoError(t, os.Remove(filename))
+
+	restarted := make(chan error, 1)
+	go func() { restarted <- tail.restartTruncated() }()
+	closed := make(chan struct{})
+	go func() {
+		tail.CloseFile()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("CloseFile blocked while the truncation restart waited for the deleted file")
+	}
+	select {
+	case err := <-restarted:
+		assert.Equal(t, ErrDeletedNotReOpen, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the truncation restart waited for the deleted file")
+	}
+	assert.Equal(t, ErrDeletedNotReOpen, tail.ReopenIfClosed())
+	select {
+	case <-tail.FileDeletedCh:
+	default:
+		t.Fatal("FileDeletedCh is open after the released file was deleted")
+	}
 }
