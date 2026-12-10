@@ -43,8 +43,20 @@ func GetEndpointOverride(conf *confmap.Conf, key string) (string, bool) {
 // See: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-OTLPEndpoint.html
 const (
 	MaxMetricsPerRequest = 1000
-	MaxLogsPerRequest    = 10000
-	MaxSpansPerRequest   = 10000
+	// The logs endpoint rejects a request over 1,048,576 bytes ("Upload too
+	// large"), measured on the decoded records: about 90 bytes per record plus
+	// its body and attributes. 1,000 records keeps short records under it, and
+	// MaxLogsRequestBytes covers larger ones.
+	MaxLogsPerRequest = 1000
+	// MaxLogsRequestBytes caps a logs request at 600 KiB of protobuf, which for
+	// body-heavy records stays under the endpoint's 1 MB decoded limit.
+	MaxLogsRequestBytes = 600 * 1024
+	// The traces endpoint rejects a request with 10,000 or more spans
+	// ("Exceeding maximum span count: 10000").
+	MaxSpansPerRequest = 5000
+	// MaxSpansRequestBytes caps a traces request at 4 MiB, under the
+	// endpoint's 5 MB limit.
+	MaxSpansRequestBytes = 4 * 1024 * 1024
 	BatchTimeout         = 30 * time.Second
 	// MetricsBatchTimeout is the batch flush interval for the shared opentelemetry
 	// metrics pipeline.
