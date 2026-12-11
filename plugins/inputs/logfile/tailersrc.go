@@ -5,7 +5,9 @@ package logfile
 
 import (
 	"bytes"
+	"errors"
 	"log"
+	"os"
 	"sync"
 	"time"
 
@@ -196,7 +198,8 @@ func (ts *tailerSrc) Entity() *types.Entity {
 }
 
 func (ts *tailerSrc) runTail() {
-	defer ts.cleanUp()
+	drained := false
+	defer func() { ts.cleanUp(drained) }()
 	t := time.NewTicker(multilineWaitPeriod)
 	defer t.Stop()
 	var init string
@@ -213,6 +216,8 @@ func (ts *tailerSrc) runTail() {
 		case line, ok := <-ts.tailer.Lines:
 			if !ok {
 				ts.publishEvent(msgBuf, fo)
+				<-ts.tailer.Dead()
+				drained = true
 				return
 			}
 
@@ -370,19 +375,51 @@ func (ts *tailerSrc) runSender() {
 	}
 }
 
-func (ts *tailerSrc) cleanUp() {
+func (ts *tailerSrc) cleanUp(drained bool) {
 	if ts.autoRemoval {
-		if err := fileopen.Remove(ts.tailer.Filename, ts.tailer.LinkMode); err != nil {
-			log.Printf("W! [logfile] Failed to auto remove file %v: %v", ts.tailer.Filename, err)
-		} else {
-			log.Printf("I! [logfile] Successfully removed file %v with auto_removal feature", ts.tailer.Filename)
-		}
+		ts.removeTailedFile(drained)
 	}
+	ts.tailer.Halt()
 	for _, clf := range ts.cleanUpFns {
 		clf()
 	}
 
 	if ts.outputFn != nil {
 		ts.outputFn(nil) // inform logs agent the tailer src's exit, to stop runSrcToDest
+	}
+}
+
+// removeTailedFile removes the file only if its name still refers to the file
+// that was tailed, so a file recreated under the same name is kept.
+func (ts *tailerSrc) removeTailedFile(drained bool) {
+	name := ts.tailer.Filename
+	if ts.tailer.Abandoned() {
+		log.Printf("W! [logfile] Skipping auto removal of %v: file was deleted before it was fully tailed", name)
+		return
+	}
+	if !drained || !ts.tailer.StoppedAtEOF() {
+		log.Printf("I! [logfile] Skipping auto removal of %v: file was not tailed to the end", name)
+		return
+	}
+	opened := ts.tailer.OpenedFileInfo()
+	current, err := os.Stat(name)
+	switch {
+	case opened == nil:
+		log.Printf("W! [logfile] Skipping auto removal of %v: tailed file identity is unknown", name)
+		return
+	case errors.Is(err, os.ErrNotExist):
+		log.Printf("D! [logfile] Skipping auto removal of %v: file no longer exists", name)
+		return
+	case err != nil:
+		log.Printf("W! [logfile] Skipping auto removal of %v: %v", name, err)
+		return
+	case !os.SameFile(opened, current):
+		log.Printf("I! [logfile] Skipping auto removal of %v: name now refers to a different file", name)
+		return
+	}
+	if err := fileopen.Remove(name, ts.tailer.LinkMode); err != nil {
+		log.Printf("W! [logfile] Failed to auto remove file %v: %v", name, err)
+	} else {
+		log.Printf("I! [logfile] Successfully removed file %v with auto_removal feature", name)
 	}
 }
