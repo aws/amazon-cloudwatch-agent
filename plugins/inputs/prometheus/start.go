@@ -339,6 +339,10 @@ func relabelScrapeConfigs(prometheusConfig *config.Config, logger *slog.Logger) 
 	// - __name__ https://github.com/aws/amazon-cloudwatch-agent/issues/190
 	// - job and instance https://github.com/aws/amazon-cloudwatch-agent/issues/193
 	for _, sc := range prometheusConfig.ScrapeConfigs {
+		// The target allocator reloads the same config every interval, so add the rules only once.
+		if len(sc.RelabelConfigs) > 0 && sc.RelabelConfigs[0].TargetLabel == savedScrapeJobLabel {
+			continue
+		}
 		relabelConfigs := []*relabel.Config{
 			// job
 			{
