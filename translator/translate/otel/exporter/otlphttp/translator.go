@@ -30,6 +30,7 @@ type translator struct {
 	endpoint         EndpointConfig
 	authenticator    component.ID
 	requestQueueSize *int64
+	maxRequestBytes  int64
 }
 
 type Option func(*translator)
@@ -46,6 +47,17 @@ func WithAuthenticator(id component.ID) Option {
 func WithRequestQueueSize(size int64) Option {
 	return func(t *translator) {
 		t.requestQueueSize = &size
+	}
+}
+
+// WithMaxRequestBytes splits each export request into requests of at most
+// maxBytes of uncompressed protobuf, using the exporter's sending_queue
+// batcher. min_size 0 makes the batcher split only, never merge, so each
+// request keeps the client metadata (for example the log group and stream
+// headers) of the pipeline batch it came from.
+func WithMaxRequestBytes(maxBytes int64) Option {
+	return func(t *translator) {
+		t.maxRequestBytes = maxBytes
 	}
 }
 
@@ -98,11 +110,20 @@ func (t *translator) Translate(_ *confmap.Conf) (component.Config, error) {
 	// re-enabling the batcher.
 	cfg.QueueConfig = configoptional.None[exporterhelper.QueueBatchConfig]()
 
-	// A cap needs an explicit queue: None serializes as absent and the collector
-	// replaces it with its own default.
-	if t.requestQueueSize != nil {
+	// A cap or a byte split needs an explicit queue: None serializes as absent
+	// and the collector replaces it with its own default.
+	if t.requestQueueSize != nil || t.maxRequestBytes > 0 {
 		queueConfig := exporterhelper.NewDefaultQueueConfig()
-		queueConfig.QueueSize = *t.requestQueueSize
+		if t.requestQueueSize != nil {
+			queueConfig.QueueSize = *t.requestQueueSize
+		}
+		if t.maxRequestBytes > 0 {
+			batchConfig := exporterhelper.NewDefaultBatchConfig()
+			batchConfig.Sizer = exporterhelper.RequestSizerTypeBytes
+			batchConfig.MinSize = 0
+			batchConfig.MaxSize = t.maxRequestBytes
+			queueConfig.Batch = configoptional.Some(batchConfig)
+		}
 		cfg.QueueConfig = configoptional.Some(queueConfig)
 	}
 
