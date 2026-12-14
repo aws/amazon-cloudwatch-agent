@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/config/configcompression"
 	"go.opentelemetry.io/collector/exporter/otlphttpexporter"
 )
 
@@ -94,4 +95,16 @@ func TestTranslatorWithRequestQueueSize(t *testing.T) {
 	assert.False(t, q.BlockOnOverflow, "queue must stay non-blocking (drop on overflow)")
 	assert.False(t, q.Batch.HasValue(), "exporter batcher must stay off")
 	assert.NoError(t, otlpCfg.Validate())
+}
+
+func TestTranslatorSetsGzipLevel(t *testing.T) {
+	tr := NewTranslatorWithName("metrics", EndpointConfig{MetricsEndpoint: "https://monitoring.us-west-2.amazonaws.com/v1/metrics"})
+
+	cfg, err := tr.Translate(nil)
+	require.NoError(t, err)
+
+	otlpCfg := cfg.(*otlphttpexporter.Config)
+	assert.Equal(t, configcompression.TypeGzip, otlpCfg.ClientConfig.Compression)
+	assert.Equal(t, configcompression.Level(4), otlpCfg.ClientConfig.CompressionParams.Level)
+	assert.NoError(t, otlpCfg.ClientConfig.Validate())
 }
