@@ -578,17 +578,14 @@ func (tail *Tail) tailFileSync() {
 			// implementation (inotify or polling).
 			err := tail.waitForChanges()
 			if err != nil {
-				if err == ErrDeletedNotReOpen {
+				switch {
+				case err == ErrDeletedNotReOpen:
 					tail.notifyDeleted()
-					for {
-						line, errReadLine := tail.readLine()
-						if errReadLine == nil {
-							tail.sendLine(line, tail.curOffset)
-						} else {
-							return
-						}
-					}
-				} else if err != ErrStop {
+					tail.drainToEOF()
+				case err == ErrStop && tail.Err() == errStopAtEOF:
+					// Data may have been appended after the last poll.
+					tail.drainToEOF()
+				case err != ErrStop:
 					tail.Kill(err)
 				}
 				return
@@ -755,6 +752,17 @@ func (tail *Tail) seekTo(pos SeekInfo) error {
 	tail.lk.Unlock()
 	tail.curOffset, err = tail.Tell()
 	return err
+}
+
+// drainToEOF sends every complete line between the current offset and EOF.
+func (tail *Tail) drainToEOF() {
+	for {
+		line, err := tail.readLine()
+		if err != nil {
+			return
+		}
+		tail.sendLine(line, tail.curOffset)
+	}
 }
 
 // sendLine sends the line(s) to Lines channel, splitting longer lines
