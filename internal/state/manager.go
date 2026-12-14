@@ -26,6 +26,7 @@ type rangeManager struct {
 	stateFilePath          string
 	legacyFilePath         string
 	legacyName             string
+	quiet                  bool
 	keepLegacyOnTruncation bool
 	queue                  chan Range
 	saveInterval           time.Duration
@@ -131,14 +132,43 @@ func (m *rangeManager) Restore() (RangeList, error) {
 	return restored, nil
 }
 
+// ReadFileRanges returns the ranges persisted for cfg without creating, copying or removing state files.
+func ReadFileRanges(cfg ManagerConfig) (RangeList, error) {
+	m := &rangeManager{
+		name:              cfg.Name,
+		stateFilePath:     cfg.StateFilePath(),
+		legacyFilePath:    cfg.legacyStateFilePath(),
+		legacyName:        cfg.LegacyName,
+		maxPersistedItems: cfg.MaxPersistedItems,
+		quiet:             true,
+	}
+	content, _, err := m.peek()
+	if err != nil {
+		return RangeList{}, err
+	}
+	tracker := newRangeTracker(m.name, m.maxPersistedItems)
+	if err = tracker.UnmarshalText(content); err != nil {
+		return RangeList{}, err
+	}
+	return tracker.Ranges(), nil
+}
+
 func (m *rangeManager) read() ([]byte, error) {
+	content, fromLegacy, err := m.peek()
+	if err == nil && fromLegacy {
+		m.copyLegacy(content)
+	}
+	return content, err
+}
+
+func (m *rangeManager) peek() ([]byte, bool, error) {
 	if m.preferLegacy() {
 		if content, err := m.readOwn(m.legacyFilePath); err == nil {
-			m.copyLegacy(content)
-			return content, nil
+			return content, true, nil
 		}
 	}
-	return m.readOwn(m.stateFilePath)
+	content, err := m.readOwn(m.stateFilePath)
+	return content, false, err
 }
 
 func (m *rangeManager) readOwn(path string) ([]byte, error) {
@@ -151,6 +181,9 @@ func (m *rangeManager) readOwn(path string) ([]byte, error) {
 		return []byte(string(offset) + "\n" + m.name), nil
 	}
 	if name, ok := storedName(content); ok && name != m.name {
+		if m.quiet {
+			return nil, errStateNameMismatch
+		}
 		log.Printf("W! Ignoring state file %s for %s: it was written for %s", path, m.name, name)
 		return nil, errStateNameMismatch
 	}

@@ -183,6 +183,7 @@ func (ts *tailerSrc) Stop() {
 			close(ts.buffer)
 		}
 	})
+	ts.startTailerOnce.Do(ts.tailer.Halt)
 }
 
 func (ts *tailerSrc) AddCleanUpFn(f func()) {
