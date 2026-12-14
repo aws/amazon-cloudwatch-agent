@@ -67,7 +67,10 @@ on:
         required: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name }}-${{ inputs.build_id }}
+  # TEMPORARY, for testing the GKE GPU suites in parallel -- undo before this PR is marked ready for
+  # review. Reverting means dropping the test_dir_filter segment, back to:
+  #   group: ${{ github.workflow }}-${{ github.ref_name }}-${{ inputs.build_id }}
+  group: ${{ github.workflow }}-${{ github.ref_name }}-${{ inputs.build_id }}-${{ inputs.test_dir_filter }}
   cancel-in-progress: true
 
 jobs:
