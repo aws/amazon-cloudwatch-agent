@@ -6,6 +6,7 @@
 package subprocess // import "github.com/aws/amazon-cloudwatch-agent/receiver/jmxreceiver/internal/subprocess"
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -25,4 +26,10 @@ func applyOSSpecificCmdModifications(cmd *exec.Cmd, credential *Credential) {
 			Groups: credential.Groups,
 		}
 	}
+}
+
+// checkSignal sends signal 0 to process. It fails with EPERM when the collector is not permitted to
+// signal it, for example when process runs as another user and the collector lacks CAP_KILL.
+func checkSignal(process *os.Process) error {
+	return process.Signal(syscall.Signal(0))
 }

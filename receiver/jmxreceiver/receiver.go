@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"os"
 	"strconv"
 
 	"go.opentelemetry.io/collector/component"
@@ -31,7 +30,6 @@ type jmxMetricReceiver struct {
 	params       receiver.Settings
 	otlpReceiver receiver.Metrics
 	nextConsumer consumer.Metrics
-	configFile   string
 	cancel       context.CancelFunc
 }
 
@@ -67,30 +65,7 @@ func (jmx *jmxMetricReceiver) Start(ctx context.Context, host component.Host) er
 	credential := subprocessCredential(jmx.logger)
 	warnIfUnreadable(jmx.logger, credential, jmx.config.subprocessFiles())
 
-	tmpFile, err := os.CreateTemp(os.TempDir(), "jmx-config-*.properties")
-	if err != nil {
-		return fmt.Errorf("failed to get tmp file for jmxreceiver config: %w", err)
-	}
-
-	if credential != nil {
-		if err = tmpFile.Chown(int(credential.UID), int(credential.GID)); err != nil {
-			_ = tmpFile.Close()
-			_ = os.Remove(tmpFile.Name())
-			return fmt.Errorf("failed to set owner of config file for jmxreceiver config: %w", err)
-		}
-	}
-
-	if _, err = tmpFile.WriteString(javaConfig); err != nil {
-		return fmt.Errorf("failed to write config file for jmxreceiver config: %w", err)
-	}
-
-	// Close the file
-	if err = tmpFile.Close(); err != nil {
-		return fmt.Errorf("failed to write config file for jmxreceiver config: %w", err)
-	}
-
-	jmx.configFile = tmpFile.Name()
-	jmx.subprocess = subprocess.NewSubprocess(jmx.subprocessConfig(credential), jmx.logger)
+	jmx.subprocess = subprocess.NewSubprocess(jmx.subprocessConfig(javaConfig, credential), jmx.logger)
 
 	err = jmx.otlpReceiver.Start(ctx, host)
 	if err != nil {
@@ -118,13 +93,17 @@ func (jmx *jmxMetricReceiver) Start(ctx context.Context, host component.Host) er
 	return jmx.subprocess.Start(ctx)
 }
 
-func (jmx *jmxMetricReceiver) subprocessConfig(credential *subprocess.Credential) *subprocess.Config {
+// subprocessConfig passes the JAR its configuration on standard input ("-config -"), not in a
+// file: the subprocess may run as another user, and giving that user a file only the collector
+// can read would mean changing the file's owner, which an SELinux policy may not allow.
+func (jmx *jmxMetricReceiver) subprocessConfig(javaConfig string, credential *subprocess.Credential) *subprocess.Config {
 	args := []string{"-Djdk.serialFilter=" + serialFilter}
 	args = append(args, jmx.config.parseProperties(jmx.logger)...)
-	args = append(args, jmx.config.jarMainClass(), "-config", jmx.configFile)
+	args = append(args, jmx.config.jarMainClass(), "-config", "-")
 	return &subprocess.Config{
 		ExecutablePath: "java",
 		Args:           args,
+		StdInContents:  javaConfig,
 		EnvironmentVariables: map[string]string{
 			"CLASSPATH": jmx.config.parseClasspath(),
 			// Cleared so the inherited environment does not change how the JVM starts:
@@ -150,14 +129,10 @@ func (jmx *jmxMetricReceiver) Shutdown(ctx context.Context) error {
 		jmx.cancel()
 	}
 
-	removeErr := os.Remove(jmx.configFile)
 	if subprocessErr != nil {
 		return subprocessErr
 	}
-	if otlpErr != nil {
-		return otlpErr
-	}
-	return removeErr
+	return otlpErr
 }
 
 // insertDefault is a helper function to insert a default value for a configoptional.Optional type.

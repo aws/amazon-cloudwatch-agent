@@ -31,10 +31,14 @@ The child JRE process:
   types, and their `java.lang`, `java.util`, `java.math`, `java.io` and `java.rmi` values and
   exceptions. It rejects other classes.
 - Ignores the `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` environment variables.
+- Reads its configuration from standard input. The receiver writes no configuration file.
 - On Linux, runs as the `cwagent` user when the collector runs as root. If `cwagent` does not
   exist it runs as `nobody`, or as UID and GID 65534 if neither exists. That user must be able
   to read `jar_path`, `additional_jars`, `keystore_path` and `truststore_path`. The receiver
   logs a warning at startup for any of these files the user may not be able to read.
+- Runs as the collector's user instead, with a warning in the log, when the collector is not
+  permitted to start it as that user or to signal it, for example when an SELinux policy or a
+  container does not grant the collector the `setuid`, `setgid` or `kill` capability.
 
 # Configuration
 

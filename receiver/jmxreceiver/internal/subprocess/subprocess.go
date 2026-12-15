@@ -34,8 +34,11 @@ type Config struct {
 	RestartOnError       bool              `mapstructure:"restart_on_error"`
 	RestartDelay         *time.Duration    `mapstructure:"restart_delay"`
 	ShutdownTimeout      *time.Duration    `mapstructure:"shutdown_timeout"`
-	// Credential, when set, is the user and groups the subprocess runs as.
-	// It is applied on Linux only.
+	// Credential, when set, is the user and groups the subprocess runs as. It is applied on
+	// Linux only. If the collector is not permitted to start the subprocess as that user, or to
+	// signal it once started (it could not stop it), the subprocess runs as the collector's user
+	// instead. In the second case the subprocess's standard input is closed before StdInContents
+	// is written, so the command must exit when its standard input closes empty.
 	Credential *Credential `mapstructure:"-"`
 }
 
@@ -55,8 +58,12 @@ type Subprocess struct {
 	logger         *zap.Logger
 	pid            pid
 	shutdownSignal chan struct{}
+	// credential starts as config.Credential and is cleared when the subprocess falls back to
+	// the collector's user.
+	credential *Credential
 	// configurable for testing purposes
 	sendToStdIn func(string, io.Writer) error
+	checkSignal func(*os.Process) error
 }
 
 type pid struct {
@@ -102,7 +109,9 @@ func NewSubprocess(conf *Config, logger *zap.Logger) *Subprocess {
 		config:         conf,
 		logger:         logger,
 		shutdownSignal: make(chan struct{}),
+		credential:     conf.Credential,
 		sendToStdIn:    sendToStdIn,
+		checkSignal:    checkSignal,
 	}
 }
 
@@ -214,7 +223,7 @@ func (subprocess *Subprocess) run(ctx context.Context) {
 				subprocess.config.ExecutablePath,
 				subprocess.config.Args,
 				subprocess.envVars,
-				subprocess.config.Credential,
+				subprocess.credential,
 			)
 
 			go collectStdout(bufio.NewScanner(stdout), subprocess.Stdout, subprocess.logger)
@@ -222,12 +231,34 @@ func (subprocess *Subprocess) run(ctx context.Context) {
 			subprocess.logger.Debug("starting subprocess", zap.String("command", cmd.String()))
 			err = cmd.Start()
 			if err != nil {
+				if subprocess.credential != nil && errors.Is(err, syscall.EPERM) {
+					stdout.Close()
+					stdin.Close()
+					subprocess.dropCredential(err)
+					continue
+				}
 				state = errored
 				continue
 			}
 			subprocess.pid.setPid(cmd.Process.Pid)
 
 			go signalWhenProcessReturned(cmd, processReturned)
+
+			if subprocess.credential != nil {
+				if err = subprocess.checkSignal(cmd.Process); errors.Is(err, syscall.EPERM) {
+					// Closing standard input before writing StdInContents makes the process exit.
+					stdin.Close()
+					select {
+					case <-processReturned.ReturnedChan:
+					case <-ctx.Done():
+						state = shuttingDown
+						continue
+					}
+					stdout.Close()
+					subprocess.dropCredential(err)
+					continue
+				}
+			}
 
 			state = running
 		case running:
@@ -279,6 +310,13 @@ func (subprocess *Subprocess) run(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// dropCredential makes the subprocess run as the collector's user from its next start.
+func (subprocess *Subprocess) dropCredential(err error) {
+	subprocess.logger.Warn("Running the subprocess as the collector's user, because the collector is not permitted to start or signal it as the configured user",
+		zap.Uint32("uid", subprocess.credential.UID), zap.Uint32("gid", subprocess.credential.GID), zap.Error(err))
+	subprocess.credential = nil
 }
 
 func signalWhenProcessReturned(cmd *exec.Cmd, pr *processReturned) {

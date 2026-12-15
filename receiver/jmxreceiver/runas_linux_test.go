@@ -6,7 +6,6 @@
 package jmxreceiver
 
 import (
-	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -15,14 +14,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/collector/component"
-	"go.opentelemetry.io/collector/component/componenttest"
-	"go.opentelemetry.io/collector/consumer/consumertest"
-	"go.opentelemetry.io/collector/receiver/receivertest"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
-	"github.com/aws/amazon-cloudwatch-agent/receiver/jmxreceiver/internal/metadata"
 	"github.com/aws/amazon-cloudwatch-agent/receiver/jmxreceiver/internal/subprocess"
 )
 
@@ -185,39 +179,6 @@ func TestWarnIfUnreadable(t *testing.T) {
 	owner := &subprocess.Credential{UID: uid, GID: gid}
 	warnIfUnreadable(zap.New(core), owner, files)
 	require.Zero(t, logs.Len())
-}
-
-func TestStartChownsConfigFileToSubprocessUser(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("changing the config file owner needs root")
-	}
-	origLookup := lookupUser
-	t.Cleanup(func() { lookupUser = origLookup })
-	lookupUser = func(string) (*user.User, error) { return nil, errors.New("no users") }
-
-	receiver := newTestReceiver(t)
-	require.NoError(t, receiver.Start(t.Context(), nopHost()))
-	t.Cleanup(func() { require.NoError(t, receiver.Shutdown(t.Context())) })
-
-	info, err := os.Stat(receiver.configFile)
-	require.NoError(t, err)
-	uid, gid := fileOwner(t, info)
-	require.Equal(t, uint32(overflowID), uid)
-	require.Equal(t, uint32(overflowID), gid)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-}
-
-func newTestReceiver(t *testing.T) *jmxMetricReceiver {
-	t.Helper()
-	config := &Config{
-		Endpoint:           "service:jmx:protocol:sap",
-		OTLPExporterConfig: otlpExporterConfig{Endpoint: getAvailableLocalAddress(t)},
-	}
-	return newJMXMetricReceiver(receivertest.NewNopSettings(metadata.Type), config, consumertest.NewNop())
-}
-
-func nopHost() component.Host {
-	return componenttest.NewNopHost()
 }
 
 func fileOwner(t *testing.T, info os.FileInfo) (uint32, uint32) {

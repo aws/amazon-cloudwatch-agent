@@ -21,14 +21,15 @@ import (
 func TestSubprocessConfig(t *testing.T) {
 	config := &Config{JARPath: "testdata/fake_jmx.jar", AdditionalJars: []string{"testdata/fake_additional.jar"}}
 	receiver := newJMXMetricReceiver(receivertest.NewNopSettings(metadata.Type), config, consumertest.NewNop())
-	receiver.configFile = "/tmp/jmx-config-1.properties"
 	credential := &subprocess.Credential{UID: 990, GID: 991}
+	javaConfig := "otel.jmx.service.url = service:jmx:rmi:///jndi/rmi://localhost:2030/jmxrmi\n"
 
-	got := receiver.subprocessConfig(credential)
+	got := receiver.subprocessConfig(javaConfig, credential)
 
 	require.Equal(t, "java", got.ExecutablePath)
 	require.Equal(t, "-Djdk.serialFilter="+serialFilter, got.Args[0])
-	require.Equal(t, []string{"-config", "/tmp/jmx-config-1.properties"}, got.Args[len(got.Args)-2:])
+	require.Equal(t, []string{"-config", "-"}, got.Args[len(got.Args)-2:])
+	require.Equal(t, javaConfig, got.StdInContents)
 	require.Same(t, credential, got.Credential)
 	require.Equal(t, "testdata/fake_jmx.jar:testdata/fake_additional.jar", got.EnvironmentVariables["CLASSPATH"])
 	for _, name := range []string{"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "LD_PRELOAD"} {
