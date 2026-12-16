@@ -70,6 +70,7 @@ func TestComponents(t *testing.T) {
 		"delta_to_cumulative",
 		"deltatorate",
 		"delta_to_rate",
+		"droporiginalpayload",
 		"ec2tagger",
 		"filter",
 		"gpuattributes",
