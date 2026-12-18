@@ -76,6 +76,10 @@ type Config struct {
 	// into invalid bytes. When false (declared non-UTF-8 encoding handled by
 	// tailersrc, or UTF-16 handled by readlineUtf16), raw byte cuts are kept.
 	IsUTF8 bool
+
+	// DeletionCheckInterval and DeletionWait tune exitOnDeletion. Zero uses the package defaults; set by tests.
+	DeletionCheckInterval time.Duration
+	DeletionWait          time.Duration
 }
 
 type Tail struct {
@@ -100,6 +104,10 @@ type Tail struct {
 
 	FileDeletedCh chan struct{}
 	deletedOnce   sync.Once
+
+	abandonCh   chan struct{}
+	abandonOnce sync.Once
+	eofReached  atomic.Bool
 
 	linePool sync.Pool
 
@@ -131,9 +139,17 @@ func TailFile(filename string, config Config) (*Tail, error) {
 		Lines:         make(chan *Line),
 		Config:        config,
 		FileDeletedCh: make(chan struct{}),
+		abandonCh:     make(chan struct{}),
 		linePool: sync.Pool{
 			New: func() any { return &Line{} },
 		},
+	}
+
+	if t.DeletionCheckInterval <= 0 {
+		t.DeletionCheckInterval = exitOnDeletionCheckDuration
+	}
+	if t.DeletionWait <= 0 {
+		t.DeletionWait = exitOnDeletionWaitDuration
 	}
 
 	// when Logger was not specified in config, create new one
@@ -206,6 +222,61 @@ func (tail *Tail) StopAtEOF() {
 
 var errStopAtEOF = errors.New("tail: stop at eof")
 
+// abandon stops the tailer without reaching EOF, dropping unsent lines.
+// It overrides a pending StopAtEOF.
+func (tail *Tail) abandon(reason error) {
+	tail.abandonOnce.Do(func() {
+		close(tail.abandonCh)
+		tail.Kill(reason)
+	})
+}
+
+// Halt stops the tailer without waiting for EOF, dropping unsent lines.
+func (tail *Tail) Halt() {
+	tail.abandon(errHalted)
+}
+
+var errHalted = errors.New("tail: halted")
+
+// Abandoned reports whether the tailer was stopped before reaching EOF.
+func (tail *Tail) Abandoned() bool {
+	select {
+	case <-tail.abandonCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// StoppedAtEOF reports whether the tailer stopped at EOF following StopAtEOF.
+// Only meaningful once the tailer is dead.
+func (tail *Tail) StoppedAtEOF() bool {
+	return tail.eofReached.Load() && !tail.Abandoned()
+}
+
+// send delivers a line, blocking after StopAtEOF until it is delivered or the tailer is abandoned.
+// It returns false if the line was not delivered.
+func (tail *Tail) send(line *Line) bool {
+	select {
+	case tail.Lines <- line:
+		return true
+	case <-tail.Dying():
+	}
+	if !tail.keepReadingUntilEOF() {
+		return false
+	}
+	select {
+	case tail.Lines <- line:
+		return true
+	case <-tail.abandonCh:
+		return false
+	}
+}
+
+func (tail *Tail) keepReadingUntilEOF() bool {
+	return tail.Err() == errStopAtEOF && !tail.Abandoned()
+}
+
 func (tail *Tail) close() {
 	if tail.dropCnt > 0 {
 		tail.Logger.Errorf("Dropped %v lines for stopped tail for file %v", tail.dropCnt, tail.Filename)
@@ -216,6 +287,13 @@ func (tail *Tail) close() {
 
 func (tail *Tail) IsFileClosed() bool {
 	return tail.file == nil
+}
+
+// OpenedFileInfo returns the identity of the file most recently opened by the tailer.
+func (tail *Tail) OpenedFileInfo() os.FileInfo {
+	tail.fdMu.Lock()
+	defer tail.fdMu.Unlock()
+	return tail.opened
 }
 
 func (tail *Tail) CloseFile() {
@@ -494,7 +572,7 @@ func (tail *Tail) tailFileSync() {
 
 				select {
 				case <-tail.Dying():
-					if tail.Err() == errStopAtEOF {
+					if tail.keepReadingUntilEOF() {
 						continue
 					}
 					return
@@ -544,7 +622,9 @@ func (tail *Tail) tailFileSync() {
 				lineObject.Time = time.Now()
 				lineObject.Err = errors.New(msg)
 				lineObject.Offset = tail.curOffset
-				tail.Lines <- lineObject
+				if !tail.send(lineObject) {
+					return
+				}
 				select {
 				case <-time.After(time.Second):
 				case <-tail.Dying():
@@ -582,7 +662,7 @@ func (tail *Tail) tailFileSync() {
 				case err == ErrDeletedNotReOpen:
 					tail.notifyDeleted()
 					tail.drainToEOF()
-				case err == ErrStop && tail.Err() == errStopAtEOF:
+				case err == ErrStop && tail.keepReadingUntilEOF():
 					// Data may have been appended after the last poll.
 					tail.drainToEOF()
 				case err != ErrStop:
@@ -598,7 +678,7 @@ func (tail *Tail) tailFileSync() {
 
 		select {
 		case <-tail.Dying():
-			if tail.Err() == errStopAtEOF {
+			if tail.keepReadingUntilEOF() {
 				continue
 			}
 			return
@@ -754,14 +834,37 @@ func (tail *Tail) seekTo(pos SeekInfo) error {
 	return err
 }
 
-// drainToEOF sends every complete line between the current offset and EOF.
+// drainToEOF sends every line between the current offset and EOF, until abandoned.
+// After StopAtEOF, a last line without a newline is sent after one more poll.
 func (tail *Tail) drainToEOF() {
-	for {
+	retried := false
+	for !tail.Abandoned() {
+		offset := tail.curOffset
 		line, err := tail.readLine()
-		if err != nil {
+		if err == nil {
+			tail.sendLine(line, tail.curOffset)
+			continue
+		}
+		if err != io.EOF || !tail.keepReadingUntilEOF() {
 			return
 		}
-		tail.sendLine(line, tail.curOffset)
+		if line != "" {
+			if !retried {
+				retried = true
+				if tail.seekTo(SeekInfo{Offset: offset, Whence: io.SeekStart}) != nil {
+					return
+				}
+				select {
+				case <-tail.abandonCh:
+					return
+				case <-time.After(watch.PollDuration):
+				}
+				continue
+			}
+			tail.sendLine(line, tail.curOffset)
+		}
+		tail.eofReached.Store(true)
+		return
 	}
 }
 
@@ -795,16 +898,9 @@ func (tail *Tail) sendLine(line string, offset int64) bool {
 		lineObject.Time = now
 		lineObject.Err = nil
 		lineObject.Offset = offset
-		select {
-		case tail.Lines <- lineObject:
-		case <-tail.Dying():
-			if tail.Err() == errStopAtEOF {
-				// Try sending, even if it blocks.
-				tail.Lines <- lineObject
-			} else {
-				tail.dropCnt += len(lines) - i
-				return true
-			}
+		if !tail.send(lineObject) {
+			tail.dropCnt += len(lines) - i
+			return true
 		}
 	}
 
@@ -857,24 +953,26 @@ func (tail *Tail) UnexpectedError() (err error) {
 }
 
 func (tail *Tail) exitOnDeletion() {
-	ticker := time.NewTicker(exitOnDeletionCheckDuration)
+	ticker := time.NewTicker(tail.DeletionCheckInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
 			if tail.isFileDeleted() {
+				// A dying tailer may still be draining to EOF after StopAtEOF,
+				// so only an exited tailer ends the wait.
 				select {
-				case <-tail.Dying():
+				case <-tail.Dead():
 					return
-				case <-time.After(exitOnDeletionWaitDuration):
-					// wait for some time in case tail can catch up with the EOF
+				case <-time.After(tail.DeletionWait):
 					msg := fmt.Sprintf("File %s was deleted, but file content is not tailed completely.", tail.Filename)
 					tail.Logger.Error(msg)
-					tail.Kill(errors.New(msg))
+					tail.notifyDeleted()
+					tail.abandon(errors.New(msg))
 					return
 				}
 			}
-		case <-tail.Dying():
+		case <-tail.Dead():
 			return
 		}
 	}
