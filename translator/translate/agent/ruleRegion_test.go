@@ -114,7 +114,8 @@ func TestRegionRule(t *testing.T) {
 
 // TestRegionRule_RealDetection runs the rule against the real util.DetectRegion (no stub) to pin
 // the precedence agent.region > environment for a mode with no metadata fallback, and to show
-// that an onPrem host without agent.region resolves the region from AWS_REGION.
+// that an onPrem host or a withIRSA pod (e.g. EKS with IMDS unreachable) without agent.region
+// resolves the region from AWS_REGION.
 func TestRegionRule_RealDetection(t *testing.T) {
 	t.Cleanup(func() {
 		context.ResetContext()
@@ -124,18 +125,21 @@ func TestRegionRule_RealDetection(t *testing.T) {
 	t.Setenv("AWS_REGION", "eu-west-1")
 
 	testCases := map[string]struct {
+		mode           string
 		input          string
 		wantRegion     string
 		wantRegionType string
 	}{
-		"AgentRegionBeatsEnv": {input: `{"region": "us-east-1"}`, wantRegion: "us-east-1", wantRegionType: config.RegionTypeAgentConfigJson},
-		"EnvRegion":           {input: `{}`, wantRegion: "eu-west-1", wantRegionType: config.RegionTypeCredsMap},
+		"AgentRegionBeatsEnv":          {mode: config.ModeOnPrem, input: `{"region": "us-east-1"}`, wantRegion: "us-east-1", wantRegionType: config.RegionTypeAgentConfigJson},
+		"EnvRegion":                    {mode: config.ModeOnPrem, input: `{}`, wantRegion: "eu-west-1", wantRegionType: config.RegionTypeCredsMap},
+		"AgentRegionBeatsEnv/WithIRSA": {mode: config.ModeWithIRSA, input: `{"region": "us-east-1"}`, wantRegion: "us-east-1", wantRegionType: config.RegionTypeAgentConfigJson},
+		"EnvRegion/WithIRSA":           {mode: config.ModeWithIRSA, input: `{}`, wantRegion: "eu-west-1", wantRegionType: config.RegionTypeCredsMap},
 	}
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			translator.ResetMessages()
 			context.ResetContext()
-			context.CurrentContext().SetMode(config.ModeOnPrem)
+			context.CurrentContext().SetMode(testCase.mode)
 			context.CurrentContext().SetCredentials(map[string]string{})
 
 			var input any
