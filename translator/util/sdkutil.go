@@ -129,6 +129,12 @@ func SDKRegionWithCredsMap(mode string, credsConfig map[string]string) string {
 	profile, profileOK := credsMap[commonconfig.CredentialProfile]
 	sharedConfigFile, sharedConfigFileOK := credsMap[commonconfig.CredentialFile]
 	if !profileOK && !sharedConfigFileOK {
+		if mode == translatorconfig.ModeWithIRSA {
+			// IRSA has no credentials config to read a region from, and its pods may not reach
+			// IMDS (e.g. IMDSv2 hop limit 1), so use the region the environment provides, as the
+			// EKS pod identity webhook sets AWS_REGION / AWS_DEFAULT_REGION.
+			return envRegion()
+		}
 		return ""
 	}
 
@@ -148,6 +154,18 @@ func SDKRegionWithCredsMap(mode string, credsConfig map[string]string) string {
 
 	if region != "" {
 		fmt.Println("I! SDKRegionWithCredsMap region: ", region)
+	}
+	return region
+}
+
+func envRegion() string {
+	region, err := configaws.EnvRegion()
+	if err != nil {
+		fmt.Printf("W! SDKRegionWithCredsMap: unable to read region from environment: %v\n", err)
+		return ""
+	}
+	if region != "" {
+		fmt.Println("I! SDKRegionWithCredsMap region from environment: ", region)
 	}
 	return region
 }

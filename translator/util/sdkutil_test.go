@@ -106,8 +106,9 @@ func TestDetectKubernetesMode(t *testing.T) {
 
 // TestSDKRegionWithCredsMap exercises the real SDK-backed lookup (no DetectRegion stub) for what
 // this function adds around configaws.SharedConfigRegion: the early return without credentials
-// config, the default profile forced for onPrem, and the configured credentials file being read in
-// the credentials slot with its sibling "config" in the config slot.
+// config (which still reads the environment for withIRSA), the default profile forced for onPrem,
+// and the configured credentials file being read in the credentials slot with its sibling "config"
+// in the config slot.
 func TestSDKRegionWithCredsMap(t *testing.T) {
 	const (
 		namedCreds   = "[" + DefaultProfile + "]\nregion = eu-central-1\n"
@@ -121,15 +122,21 @@ func TestSDKRegionWithCredsMap(t *testing.T) {
 		credsConfig map[string]string
 		wantOnPrem  string
 		wantEC2     string
+		wantIRSA    string
 	}{
-		// onPrem forces the default profile so the lookup runs; other modes return early.
-		"EnvOnly/NoCredsConfig": {env: map[string]string{"AWS_REGION": "eu-west-1"}, wantOnPrem: "eu-west-1", wantEC2: ""},
-		"EnvOnly/Profile":       {env: map[string]string{"AWS_REGION": "eu-west-1"}, credsConfig: map[string]string{commonconfig.CredentialProfile: DefaultProfile}, wantOnPrem: "eu-west-1", wantEC2: "eu-west-1"},
-		// Without a profile, ec2 reads [default].
-		"CredentialsFile/NamedSection": {credsFile: namedCreds + defaultCreds, credsConfig: map[string]string{commonconfig.CredentialFile: "credentials"}, wantOnPrem: "eu-central-1", wantEC2: "us-west-1"},
-		"CredentialsFile/NamedProfile": {credsFile: namedCreds, credsConfig: map[string]string{commonconfig.CredentialProfile: DefaultProfile, commonconfig.CredentialFile: "credentials"}, wantOnPrem: "eu-central-1", wantEC2: "eu-central-1"},
-		"ConfigFile/NamedProfile":      {configFile: namedConfig, credsConfig: map[string]string{commonconfig.CredentialProfile: DefaultProfile, commonconfig.CredentialFile: "credentials"}, wantOnPrem: "ap-south-1", wantEC2: "ap-south-1"},
-		"Nothing":                      {credsConfig: map[string]string{commonconfig.CredentialProfile: DefaultProfile, commonconfig.CredentialFile: "credentials"}, wantOnPrem: "", wantEC2: ""},
+		// onPrem forces the default profile so the lookup runs; withIRSA reads only the
+		// environment; other modes return early.
+		"EnvOnly/NoCredsConfig":               {env: map[string]string{"AWS_REGION": "eu-west-1"}, wantOnPrem: "eu-west-1", wantEC2: "", wantIRSA: "eu-west-1"},
+		"EnvDefaultRegion/NoCredsConfig":      {env: map[string]string{"AWS_DEFAULT_REGION": "eu-west-2"}, wantOnPrem: "eu-west-2", wantEC2: "", wantIRSA: "eu-west-2"},
+		"EnvRegionBeatsDefault/NoCredsConfig": {env: map[string]string{"AWS_REGION": "eu-west-1", "AWS_DEFAULT_REGION": "eu-west-2"}, wantOnPrem: "eu-west-1", wantEC2: "", wantIRSA: "eu-west-1"},
+		// withIRSA does not read the default shared files without credentials config.
+		"NoEnv/NoCredsConfig": {credsFile: defaultCreds, wantOnPrem: "", wantEC2: "", wantIRSA: ""},
+		"EnvOnly/Profile":     {env: map[string]string{"AWS_REGION": "eu-west-1"}, credsConfig: map[string]string{commonconfig.CredentialProfile: DefaultProfile}, wantOnPrem: "eu-west-1", wantEC2: "eu-west-1", wantIRSA: "eu-west-1"},
+		// Without a profile, ec2 and withIRSA read [default].
+		"CredentialsFile/NamedSection": {credsFile: namedCreds + defaultCreds, credsConfig: map[string]string{commonconfig.CredentialFile: "credentials"}, wantOnPrem: "eu-central-1", wantEC2: "us-west-1", wantIRSA: "us-west-1"},
+		"CredentialsFile/NamedProfile": {credsFile: namedCreds, credsConfig: map[string]string{commonconfig.CredentialProfile: DefaultProfile, commonconfig.CredentialFile: "credentials"}, wantOnPrem: "eu-central-1", wantEC2: "eu-central-1", wantIRSA: "eu-central-1"},
+		"ConfigFile/NamedProfile":      {configFile: namedConfig, credsConfig: map[string]string{commonconfig.CredentialProfile: DefaultProfile, commonconfig.CredentialFile: "credentials"}, wantOnPrem: "ap-south-1", wantEC2: "ap-south-1", wantIRSA: "ap-south-1"},
+		"Nothing":                      {credsConfig: map[string]string{commonconfig.CredentialProfile: DefaultProfile, commonconfig.CredentialFile: "credentials"}, wantOnPrem: "", wantEC2: "", wantIRSA: ""},
 	}
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
@@ -152,18 +159,21 @@ func TestSDKRegionWithCredsMap(t *testing.T) {
 			}
 			assert.Equal(t, testCase.wantOnPrem, SDKRegionWithCredsMap(config.ModeOnPrem, credsConfig), "onPrem")
 			assert.Equal(t, testCase.wantEC2, SDKRegionWithCredsMap(config.ModeEC2, credsConfig), "ec2")
+			assert.Equal(t, testCase.wantIRSA, SDKRegionWithCredsMap(config.ModeWithIRSA, credsConfig), "withIRSA")
 		})
 	}
 }
 
 // TestDetectRegion covers the fallback order around the SDK lookup: a region from the credentials
-// map wins over metadata, and only ec2 falls back to EC2 then ECS metadata.
+// map wins over metadata, only ec2 falls back to EC2 then ECS metadata, and withIRSA without
+// credentials config takes the region from the environment.
 func TestDetectRegion(t *testing.T) {
 	restoreDetectionHooks(t)
 	DefaultECSRegion = func() string { return "us-east-2" }
 
 	testCases := map[string]struct {
 		mode       string
+		env        map[string]string
 		credsFile  string
 		ec2Region  string
 		wantRegion string
@@ -173,12 +183,19 @@ func TestDetectRegion(t *testing.T) {
 		"EC2Metadata/EC2":           {mode: config.ModeEC2, ec2Region: "us-east-1", wantRegion: "us-east-1", wantType: config.RegionTypeEC2Metadata},
 		"ECSMetadata/EC2":           {mode: config.ModeEC2, wantRegion: "us-east-2", wantType: config.RegionTypeECSMetadata},
 		// A profile the SDK cannot parse yields no region from the credentials map.
-		"BrokenProfile/EC2":         {mode: config.ModeEC2, credsFile: "[" + DefaultProfile + "]\naws_access_key_id = AKIATEST\nregion = eu-central-1\n", ec2Region: "us-east-1", wantRegion: "us-east-1", wantType: config.RegionTypeEC2Metadata},
-		"NoMetadataFallback/OnPrem": {mode: config.ModeOnPrem, ec2Region: "us-east-1", wantRegion: "", wantType: config.RegionTypeNotFound},
+		"BrokenProfile/EC2":          {mode: config.ModeEC2, credsFile: "[" + DefaultProfile + "]\naws_access_key_id = AKIATEST\nregion = eu-central-1\n", ec2Region: "us-east-1", wantRegion: "us-east-1", wantType: config.RegionTypeEC2Metadata},
+		"NoMetadataFallback/OnPrem":  {mode: config.ModeOnPrem, ec2Region: "us-east-1", wantRegion: "", wantType: config.RegionTypeNotFound},
+		"EnvRegion/WithIRSA":         {mode: config.ModeWithIRSA, env: map[string]string{"AWS_REGION": "eu-west-1"}, ec2Region: "us-east-1", wantRegion: "eu-west-1", wantType: config.RegionTypeCredsMap},
+		"EnvDefaultRegion/WithIRSA":  {mode: config.ModeWithIRSA, env: map[string]string{"AWS_DEFAULT_REGION": "eu-west-2"}, ec2Region: "us-east-1", wantRegion: "eu-west-2", wantType: config.RegionTypeCredsMap},
+		"NoEnv/WithIRSA":             {mode: config.ModeWithIRSA, ec2Region: "us-east-1", wantRegion: "", wantType: config.RegionTypeNotFound},
+		"EnvBeatsCredsFile/WithIRSA": {mode: config.ModeWithIRSA, env: map[string]string{"AWS_REGION": "eu-west-1"}, credsFile: "[" + DefaultProfile + "]\nregion = eu-central-1\n", wantRegion: "eu-west-1", wantType: config.RegionTypeCredsMap},
 	}
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			dir := testutil.IsolateAWSSharedConfigEnv(t)
+			for k, v := range testCase.env {
+				t.Setenv(k, v)
+			}
 			DefaultEC2Region = func() string { return testCase.ec2Region }
 			credsConfig := map[string]string{}
 			if testCase.credsFile != "" {
