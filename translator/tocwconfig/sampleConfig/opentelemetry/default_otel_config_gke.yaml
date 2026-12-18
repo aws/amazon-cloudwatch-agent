@@ -280,6 +280,7 @@ processors:
         send_batch_max_size: 10000
         send_batch_size: 10000
         timeout: 30s
+    droporiginalpayload: {}
     filter/cw_k8s_ci_v0_cadvisor_empty:
         error_mode: ignore
         metrics:
@@ -2109,6 +2110,7 @@ service:
             exporters:
                 - otlp_http/profiles
             processors:
+                - droporiginalpayload
                 - transform/otlp_scope
                 - resource_detection/opentelemetry
                 - k8s_attributes/profiles

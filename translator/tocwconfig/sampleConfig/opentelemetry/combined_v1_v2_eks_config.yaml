@@ -637,6 +637,7 @@ processors:
             match_type: ""
         initial_value: 2
         max_staleness: 1h0m0s
+    droporiginalpayload: {}
     ec2tagger:
         ec2_instance_tag_keys:
             - AutoScalingGroupName
@@ -3814,6 +3815,7 @@ service:
             exporters:
                 - otlp_http/profiles
             processors:
+                - droporiginalpayload
                 - transform/otlp_scope
                 - resource_detection/opentelemetry
                 - k8s_attributes/profiles
