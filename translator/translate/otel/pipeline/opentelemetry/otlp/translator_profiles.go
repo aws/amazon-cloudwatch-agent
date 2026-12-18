@@ -17,6 +17,7 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/exporter/otlphttp"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/extension/agenthealth"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/extension/sigv4auth"
+	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/processor/awsattributelimit"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/processor/k8sattributesprocessor"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/processor/resourcedetection"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/processor/resourceprocessor"
@@ -72,6 +73,9 @@ func (t *profilesPipelineTranslator) Translate(conf *confmap.Conf) (*common.Comp
 		}
 	}
 	processors.Set(transformprocessor.NewTranslatorWithName(common.Identity))
+	// Last, so attributes added by the processors above are counted against the
+	// backend's 150-attribute limit.
+	processors.Set(awsattributelimit.NewTranslator(common.WithName("opentelemetry_profiles")))
 
 	return &common.ComponentTranslators{
 		Receivers:  otlpreceiver.NewTranslators(conf, pipelineName, otlpKey),

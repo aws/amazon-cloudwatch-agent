@@ -241,8 +241,6 @@ github.com/amazon-contributing/opentelemetry-collector-contrib/pkg/stanza v0.0.0
 github.com/amazon-contributing/opentelemetry-collector-contrib/pkg/stanza v0.0.0-20261202161204-acb9650ceb97/go.mod h1:xi0JoSy0NIgXK+q4V5ZU3SWx4U1+YhBfGw3tjlK1HlQ=
 github.com/amazon-contributing/opentelemetry-collector-contrib/processor/attributestocontextprocessor v0.0.0-20261202161204-acb9650ceb97 h1:IbWzjOu8+DV60sTW09tMYGnZrTHk0dbZjNNFfjaEbMs=
 github.com/amazon-contributing/opentelemetry-collector-contrib/processor/attributestocontextprocessor v0.0.0-20261202161204-acb9650ceb97/go.mod h1:9XSN77M3ToNAf/O7LmHhA1bEky69jr9HIzLNAP84DCw=
-github.com/amazon-contributing/opentelemetry-collector-contrib/processor/awsattributelimitprocessor v0.0.0-20261202161204-acb9650ceb97 h1:RT40FxDYmwGUhKC+zDcyu+sOtd8OzWopf6mCNsRz2e4=
-github.com/amazon-contributing/opentelemetry-collector-contrib/processor/awsattributelimitprocessor v0.0.0-20261202161204-acb9650ceb97/go.mod h1:0VAWpoUXRRfk8F/rVrLzswFGpISTTFjS0qdvoGkpQkk=
 github.com/amazon-contributing/opentelemetry-collector-contrib/processor/awsdevicepodcorrelationprocessor v0.0.0-20261202161204-acb9650ceb97 h1:wMZOwxQhE55PtwQPjLe1veJ4teiTkRyxpblO4qj6teA=
 github.com/amazon-contributing/opentelemetry-collector-contrib/processor/awsdevicepodcorrelationprocessor v0.0.0-20261202161204-acb9650ceb97/go.mod h1:eaQbl6otQnDn346EVvHhT2O0z0bD655Uddd95AQ8GUE=
 github.com/amazon-contributing/opentelemetry-collector-contrib/processor/resourcedetectionprocessor v0.0.0-20261202161204-acb9650ceb97 h1:LosEPSICHP+JDV+fiYoWIdE2CK/h/K3hw3S+yafL3mc=
@@ -1157,6 +1155,8 @@ github.com/mdlayher/socket v0.6.0 h1:ScZPaAGyO1icQnbFrhPM8mnXyMu9qukC1K4ZoM2IQKU
 github.com/mdlayher/socket v0.6.0/go.mod h1:q7vozUAnxSqnjHc12Fik5yUKIzfZ8ITCfMkhOtE9z18=
 github.com/mdlayher/vsock v1.3.0 h1:bqQfZ1OznI03y6YiXp2sze05RVdzLn/zsfjnjd4+ivI=
 github.com/mdlayher/vsock v1.3.0/go.mod h1:WsuksavOvwCnV5UqGHUkvAvCy+Dqy81y4goKQTzxxNY=
+github.com/metehansahin/opentelemetry-collector-contrib/processor/awsattributelimitprocessor v0.0.0-20261217161143-62fcb9a0f59b h1:FyMEjcgqvUhPbD/zhHb/55CrS/v/ccZL5skmMeeAcp0=
+github.com/metehansahin/opentelemetry-collector-contrib/processor/awsattributelimitprocessor v0.0.0-20261217161143-62fcb9a0f59b/go.mod h1:eNK+rf1XMfB4HfXul1/FaZ2JvRBp5lkaXwyN2XliLTg=
 github.com/microsoft/ApplicationInsights-Go v0.4.4 h1:G4+H9WNs6ygSCe6sUyxRc2U81TI5Es90b2t/MwX5KqY=
 github.com/microsoft/ApplicationInsights-Go v0.4.4/go.mod h1:fKRUseBqkw6bDiXTs3ESTiU/4YTIHsQS4W3fP2ieF4U=
 github.com/miekg/dns v1.0.14/go.mod h1:W1PPwlIAgtquWBMBEV9nkV9Cazfe8ScdGz/Lj7v3Nrg=
