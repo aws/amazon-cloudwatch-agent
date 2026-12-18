@@ -219,6 +219,19 @@ func (c *Config) parseClasspath() string {
 	return strings.Join(classPathElems, ":")
 }
 
+// subprocessFiles returns the configured files the JMX subprocess opens, keyed by config field.
+func (c *Config) subprocessFiles() map[string]string {
+	files := map[string]string{
+		"jar_path":        c.JARPath,
+		"keystore_path":   c.KeystorePath,
+		"truststore_path": c.TruststorePath,
+	}
+	for i, jar := range c.AdditionalJars {
+		files[fmt.Sprintf("additional_jars[%d]", i)] = jar
+	}
+	return files
+}
+
 func isSupportedJAR(supportedJarDetails map[string]supportedJar, jar string) bool {
 	hash, err := hashFile(jar)
 	if err != nil {
