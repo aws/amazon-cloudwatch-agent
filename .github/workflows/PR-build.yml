@@ -220,6 +220,26 @@ jobs:
         if: needs.changes.outputs.build == 'true'
         run: make test-data-race
 
+  test-root:
+    needs: [lint, changes]
+    name: Test as root
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Go 1.x
+        if: needs.changes.outputs.build == 'true'
+        uses: actions/setup-go@7b8cf10d4e4a01d4992d18a89f4d7dc5a3e6d6f4 # v4.3.0
+        with:
+          go-version: ~1.26.12
+          cache: false
+
+      - name: Check out code
+        if: needs.changes.outputs.build == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Test as root
+        if: needs.changes.outputs.build == 'true'
+        run: make test-root
+
   test-setup-scripts:
     needs: [changes]
     name: Test setup scripts
@@ -242,7 +262,7 @@ jobs:
 
   verify-all:
     name: Verify All PR Build Jobs
-    needs: [ changes, lint, build, test-data-race, test-setup-scripts ]
+    needs: [ changes, lint, build, test-data-race, test-root, test-setup-scripts ]
     runs-on: ubuntu-latest
     if: ${{ !cancelled() }}
     steps:

@@ -234,6 +234,19 @@ lint: install-golangci-lint simple-lint
 test:
 	CGO_ENABLED=0 go test -timeout 15m -coverprofile coverage.txt -failfast ./...
 
+# Tests that need root to change file owners or switch user. They skip under
+# test, which runs as a normal user. go test builds them as the calling user and
+# runs them with sudo. Fails if any of them skips, so they cannot stop running
+# without notice.
+ROOT_TEST_PKGS := ./internal/fileopen/ ./internal/util/user/
+ROOT_TEST_PATTERN := ^(TestRoot|TestChownTree)
+test-root:
+	mkdir -p $(BUILD_SPACE)
+	CGO_ENABLED=0 go test -exec sudo -count=1 -timeout 15m -v -run '$(ROOT_TEST_PATTERN)' $(ROOT_TEST_PKGS) > $(BUILD_SPACE)/test-root.log 2>&1; \
+		rc=$$?; cat $(BUILD_SPACE)/test-root.log; \
+		if grep -q -- '--- SKIP' $(BUILD_SPACE)/test-root.log; then echo "root tests were skipped"; exit 1; fi; \
+		exit $$rc
+
 # List of existing packages with data races
 # TODO: Fix each
 PKG_WITH_DATA_RACE := extension/entitystore
@@ -373,7 +386,7 @@ package-darwin: package-prepare-darwin-tar
 	ARCH=amd64 TARGET_SUPPORTED_ARCH=x86_64 PREPKGPATH="$(BUILD_SPACE)/private/darwin/amd64/tar/amazon-cloudwatch-agent-pre-pkg" $(BUILD_SPACE)/Tools/src/create_darwin.sh
 	ARCH=arm64 TARGET_SUPPORTED_ARCH=aarch64 PREPKGPATH="$(BUILD_SPACE)/private/darwin/arm64/tar/amazon-cloudwatch-agent-pre-pkg" $(BUILD_SPACE)/Tools/src/create_darwin.sh
 
-.PHONY: fmt fmt-sh build test clean
+.PHONY: fmt fmt-sh build test test-root clean
 
 .PHONY: dockerized-build dockerized-build-vendor
 dockerized-build:
