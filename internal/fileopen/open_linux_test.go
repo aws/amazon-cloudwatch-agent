@@ -177,7 +177,7 @@ func TestOpenNoUserEntryUsesOwnerRule(t *testing.T) {
 				other := "/etc/hostname"
 				var dirStat, otherStat unix.Stat_t
 				require.NoError(t, unix.Stat(dir, &dirStat))
-				if err := unix.Stat(other, &otherStat); err != nil || otherStat.Dev != dirStat.Dev || otherStat.Uid == uint32(os.Getuid()) {
+				if err := unix.Stat(other, &otherStat); err != nil || otherStat.Dev != dirStat.Dev || otherStat.Uid == testID(t, os.Getuid()) {
 					t.Skip("needs a file the test user does not own on the same filesystem as the temporary directory")
 				}
 				require.NoError(t, os.Symlink(other, filepath.Join(dir, "host.log")))
