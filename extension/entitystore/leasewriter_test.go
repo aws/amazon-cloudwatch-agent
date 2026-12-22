@@ -286,3 +286,95 @@ func TestLeaseWriterDefaultValues(t *testing.T) {
 	assert.Equal(t, 30*time.Second, lw.jitterMax)
 	assert.NotNil(t, lw.done)
 }
+
+func TestLeaseWriterBuildLease_CloudHostInfo(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields hostFields
+		want   map[string]string
+	}{
+		{
+			name: "azure without image id",
+			fields: hostFields{
+				instanceID: "vm-id-1", hostname: "aks-nodepool1-vmss000000",
+				instanceType: "Standard_NC4as_T4_v3", availabilityZone: "1",
+			},
+			want: map[string]string{
+				k8slease.AnnotationHostID:   "vm-id-1",
+				k8slease.AnnotationHostName: "aks-nodepool1-vmss000000",
+				k8slease.AnnotationHostType: "Standard_NC4as_T4_v3",
+				k8slease.AnnotationImageID:  "",
+				k8slease.AnnotationAZ:       "1",
+			},
+		},
+		{
+			name: "gce with workload identity hiding hostname and machine type",
+			fields: hostFields{
+				instanceID: "5498174740315444146", imageID: "cos-117", availabilityZone: "us-central1-a",
+			},
+			want: map[string]string{
+				k8slease.AnnotationHostID:   "5498174740315444146",
+				k8slease.AnnotationHostName: "",
+				k8slease.AnnotationHostType: "",
+				k8slease.AnnotationImageID:  "cos-117",
+				k8slease.AnnotationAZ:       "us-central1-a",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info := &cloudHostInfo{}
+			info.set(tt.fields)
+			lw := NewLeaseWriter(info, "node-1", testNamespace, fake.NewSimpleClientset().CoordinationV1(), zap.NewNop())
+
+			// Every key is always written, because the cache requires all five.
+			assert.Equal(t, tt.want, lw.buildLease().Annotations)
+		})
+	}
+}
+
+func TestLeaseWriterWaitsForHostInfo(t *testing.T) {
+	info := &cloudHostInfo{}
+	fakeClient := fake.NewSimpleClientset()
+	lw := NewLeaseWriter(info, "node-1", testNamespace, fakeClient.CoordinationV1(), zap.NewNop())
+	lw.jitterMax = 0
+	lw.pollInterval = 10 * time.Millisecond
+	lw.Start()
+	defer lw.Stop()
+
+	leaseExists := func() bool {
+		_, err := fakeClient.CoordinationV1().Leases(testNamespace).Get(context.Background(), lw.leaseName(), metav1.GetOptions{})
+		return err == nil
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	assert.False(t, leaseExists(), "no lease while the instance ID is unknown")
+
+	info.set(hostFields{instanceID: "vm-id-1", instanceType: "Standard_NC4as_T4_v3"})
+	require.Eventually(t, leaseExists, 2*time.Second, 10*time.Millisecond, "lease is created once the instance ID is known")
+
+	lease, err := fakeClient.CoordinationV1().Leases(testNamespace).Get(context.Background(), lw.leaseName(), metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "vm-id-1", lease.Annotations[k8slease.AnnotationHostID])
+	assert.Equal(t, "Standard_NC4as_T4_v3", lease.Annotations[k8slease.AnnotationHostType])
+}
+
+func TestCloudHostInfoConcurrentSetAndGet(t *testing.T) {
+	info := &cloudHostInfo{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 1000; i++ {
+			info.set(hostFields{instanceID: "id", instanceType: "type"})
+		}
+	}()
+	for i := 0; i < 1000; i++ {
+		_ = info.GetInstanceID()
+		_ = info.GetInstanceType()
+		_ = info.GetHostname()
+		_ = info.GetImageID()
+		_ = info.GetAvailabilityZone()
+	}
+	<-done
+	assert.Equal(t, "id", info.GetInstanceID())
+}

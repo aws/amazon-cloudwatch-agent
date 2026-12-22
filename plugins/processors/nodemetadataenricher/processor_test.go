@@ -263,3 +263,39 @@ func TestMixedMetrics(t *testing.T) {
 	_, ok = attrs2.Get(attrHostID)
 	assert.False(t, ok, "RM 2 should NOT have host.id (no node name)")
 }
+
+func TestEmptyMetadataFieldsDoNotBlankExistingAttributes(t *testing.T) {
+	// AKS reports no image ID, and GKE with Workload Identity may report no hostname.
+	setupCacheWithTestData(t, map[string]*nodemetadatacache.NodeMetadata{
+		"node-1": {
+			HostID:   "vm-id-1",
+			HostType: "Standard_NC4as_T4_v3",
+			Expiry:   time.Now().Add(5 * time.Minute),
+		},
+	})
+
+	p := newTestProcessor()
+	input := createTestMetrics("node-1", map[string]string{
+		"host.name":               "from-resourcedetection",
+		"cloud.availability_zone": "eastus-1",
+	})
+
+	output, err := p.processMetrics(context.Background(), input)
+	require.NoError(t, err)
+
+	attrs := output.ResourceMetrics().At(0).Resource().Attributes()
+	hostID, _ := attrs.Get(attrHostID)
+	assert.Equal(t, "vm-id-1", hostID.Str())
+	hostType, _ := attrs.Get(attrHostType)
+	assert.Equal(t, "Standard_NC4as_T4_v3", hostType.Str())
+
+	hostName, ok := attrs.Get(attrHostName)
+	require.True(t, ok)
+	assert.Equal(t, "from-resourcedetection", hostName.Str(), "empty host name must not overwrite the existing value")
+	az, ok := attrs.Get(attrAvailabilityZone)
+	require.True(t, ok)
+	assert.Equal(t, "eastus-1", az.Str(), "empty zone must not overwrite the existing value")
+
+	_, ok = attrs.Get(attrHostImageID)
+	assert.False(t, ok, "an empty image ID must not be added as an empty attribute")
+}

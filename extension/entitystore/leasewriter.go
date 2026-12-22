@@ -42,6 +42,7 @@ type LeaseWriter struct {
 	leaseDuration int32
 	renewInterval time.Duration
 	jitterMax     time.Duration
+	pollInterval  time.Duration
 }
 
 // NewLeaseWriter creates a new LeaseWriter. The nodeName should come from the
@@ -57,6 +58,7 @@ func NewLeaseWriter(hostInfo HostInfo, nodeName, namespace string, client coordi
 		leaseDuration: defaultLeaseDuration,
 		renewInterval: defaultRenewInterval,
 		jitterMax:     leaseJitterMax,
+		pollInterval:  leaseHostInfoPollInterval,
 	}
 }
 
@@ -136,7 +138,7 @@ func (lw *LeaseWriter) waitForHostInfo() bool {
 		select {
 		case <-lw.done:
 			return false
-		case <-time.After(leaseHostInfoPollInterval):
+		case <-time.After(lw.pollInterval):
 		}
 	}
 }

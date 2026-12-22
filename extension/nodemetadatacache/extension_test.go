@@ -295,3 +295,27 @@ func TestSkipsLeaseWithMissingLeaseDuration(t *testing.T) {
 
 	assert.Nil(t, c.Get("node-1"), "Get should return nil when Lease has no leaseDurationSeconds")
 }
+
+func TestCachesLeaseWithEmptyAnnotationValues(t *testing.T) {
+	// Non-EC2 clouds publish every annotation key but may leave a value empty.
+	c := newTestCache()
+	lease := testLease("aks-node", time.Now(), 300)
+	lease.Annotations[k8slease.AnnotationImageID] = ""
+	lease.Annotations[k8slease.AnnotationAZ] = ""
+	c.handleLeaseEvent(lease)
+
+	result := c.Get("aks-node")
+	require.NotNil(t, result, "a lease with empty annotation values is still cached")
+	assert.Equal(t, "i-0abc111", result.HostID)
+	assert.Empty(t, result.HostImageID)
+	assert.Empty(t, result.AvailabilityZone)
+}
+
+func TestSkipsLeaseWithEmptyHostID(t *testing.T) {
+	c := newTestCache()
+	lease := testLease("node-1", time.Now(), 300)
+	lease.Annotations[k8slease.AnnotationHostID] = ""
+	c.handleLeaseEvent(lease)
+
+	assert.Nil(t, c.Get("node-1"), "a lease without a host ID carries no node identity")
+}

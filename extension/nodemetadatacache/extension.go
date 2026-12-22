@@ -206,16 +206,17 @@ func (c *NodeMetadataCache) handleLeaseEvent(lease *coordinationv1.Lease) {
 	nodeName := strings.TrimPrefix(lease.Name, k8slease.LeasePrefix)
 	annotations := lease.Annotations
 
-	// All five annotations must be present
+	// All five annotations must be present. Only the host ID has to be non-empty: some
+	// clouds do not report every attribute (Azure has no image ID, a non-zonal cluster
+	// has no zone), and the enricher skips empty values.
 	hostID, ok1 := annotations[k8slease.AnnotationHostID]
 	hostName, ok2 := annotations[k8slease.AnnotationHostName]
 	hostType, ok3 := annotations[k8slease.AnnotationHostType]
 	imageID, ok4 := annotations[k8slease.AnnotationImageID]
 	az, ok5 := annotations[k8slease.AnnotationAZ]
 
-	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 ||
-		hostID == "" || hostName == "" || hostType == "" || imageID == "" || az == "" {
-		c.logger.Warn("Skipping Lease with missing or empty annotations",
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || hostID == "" {
+		c.logger.Warn("Skipping Lease with missing annotations or empty host ID",
 			zap.String("lease", lease.Name),
 		)
 		return
