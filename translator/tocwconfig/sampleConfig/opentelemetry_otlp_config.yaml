@@ -196,6 +196,8 @@ processors:
               key: aws.log.stream.name
     awsattributelimit/opentelemetry_metrics:
         max_total_attributes: 150
+    awsattributelimit/opentelemetry_profiles:
+        max_total_attributes: 150
     batch/opentelemetry_logs:
         metadata_cardinality_limit: 1000
         metadata_keys:
@@ -1022,6 +1024,7 @@ service:
                 - transform/otlp_scope
                 - resource_detection/opentelemetry
                 - transform/identity
+                - awsattributelimit/opentelemetry_profiles
             receivers:
                 - otlp/http_127_0_0_1_4318
         traces/opentelemetry:

@@ -5,10 +5,12 @@ package otlp
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/open-telemetry/opentelemetry-collector-contrib/processor/awsattributelimitprocessor"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -314,4 +316,49 @@ func setMode(t *testing.T, mode string) {
 		translatorcontext.CurrentContext().SetMode(mode)
 	}
 	t.Cleanup(func() { translatorcontext.CurrentContext().SetMode(previous) })
+}
+
+func TestProfilesAttributeLimitBehavior(t *testing.T) {
+	t.Cleanup(otlpreceiver.ClearConfigCache)
+	resetGlobalConfig(t, "us-east-1")
+	setMode(t, config.ModeEC2)
+
+	conf := confmap.NewFromStringMap(otlpSectionWithClusterNameConf)
+	got, err := (&profilesPipelineTranslator{}).Translate(conf)
+	require.NoError(t, err)
+
+	profiles := pprofile.NewProfiles()
+	rp := profiles.ResourceProfiles().AppendEmpty()
+	rp.Resource().Attributes().PutStr(serviceNameAttribute, "svc")
+	dic := profiles.Dictionary()
+	dic.StringTable().Append("")
+	dic.AttributeTable().AppendEmpty()
+	prof := rp.ScopeProfiles().AppendEmpty().Profiles().AppendEmpty()
+	const profileAttrs = 159
+	for i := 0; i < profileAttrs; i++ {
+		addDictProfileAttr(dic, prof, fmt.Sprintf("leaf.key%03d", i))
+	}
+	require.Equal(t, 1+profileAttrs, rp.Resource().Attributes().Len()+prof.AttributeIndices().Len())
+
+	loaded := loadProcessorsAsAgent(t, got, conf)
+	require.True(t, loaded.IsSet("processors::awsattributelimit/opentelemetry_profiles"))
+	sink := new(consumertest.ProfilesSink)
+	proc := newProfilesProcessor(t, awsattributelimitprocessor.NewFactory(), loaded, "awsattributelimit", "opentelemetry_profiles", sink)
+	require.NoError(t, proc.ConsumeProfiles(context.Background(), profiles))
+
+	require.Len(t, sink.AllProfiles(), 1)
+	outRP := sink.AllProfiles()[0].ResourceProfiles().At(0)
+	outProf := outRP.ScopeProfiles().At(0).Profiles().At(0)
+	assert.Equal(t, 150, outRP.Resource().Attributes().Len()+outProf.AttributeIndices().Len(),
+		"over-cap profile must be delivered trimmed to exactly the limit")
+	_, ok := outRP.Resource().Attributes().Get(serviceNameAttribute)
+	assert.True(t, ok, "service.name must survive trimming")
+}
+
+func addDictProfileAttr(dic pprofile.ProfilesDictionary, prof pprofile.Profile, key string) {
+	dic.StringTable().Append(key)
+	kv := dic.AttributeTable().AppendEmpty()
+	kv.SetKeyStrindex(int32(dic.StringTable().Len() - 1)) //nolint:gosec // small test dictionary
+	kv.Value().SetStr("v")
+	prof.AttributeIndices().Append(int32(dic.AttributeTable().Len() - 1)) //nolint:gosec // small test dictionary
 }
