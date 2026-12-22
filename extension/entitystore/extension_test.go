@@ -24,6 +24,7 @@ import (
 	"golang.org/x/exp/maps"
 	"k8s.io/client-go/rest"
 
+	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
 	"github.com/aws/amazon-cloudwatch-agent/internal/ec2metadataprovider"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/processors/awsentity/entityattributes"
 	"github.com/aws/amazon-cloudwatch-agent/translator/config"
@@ -707,7 +708,7 @@ func TestStartLeaseWriter_MissingNodeName(t *testing.T) {
 
 	logger, _ := zap.NewDevelopment()
 	e := &EntityStore{logger: logger}
-	e.startLeaseWriter()
+	e.startLeaseWriter(&e.ec2Info)
 	assert.Nil(t, e.leaseWriter, "leaseWriter should be nil when K8S_NODE_NAME is missing")
 }
 
@@ -734,7 +735,7 @@ func TestStartLeaseWriter_K8sConfigFailure(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
 	logger := zap.New(core)
 	e := &EntityStore{logger: logger}
-	e.startLeaseWriter()
+	e.startLeaseWriter(&e.ec2Info)
 	assert.Nil(t, e.leaseWriter, "leaseWriter should be nil when K8s config fails")
 	require.Equal(t, 1, logs.Len())
 	assert.Contains(t, logs.All()[0].Message, "Failed to create in-cluster K8s config for LeaseWriter")
@@ -760,10 +761,62 @@ func TestStartLeaseWriter_DefaultNamespace(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
 	logger := zap.New(core)
 	e := &EntityStore{logger: logger}
-	e.startLeaseWriter()
+	e.startLeaseWriter(&e.ec2Info)
 	// K8s config fails after the default namespace is applied. The error log
 	// confirms we reached the K8s config step (past the namespace default).
 	assert.Nil(t, e.leaseWriter)
 	require.Equal(t, 1, logs.Len())
 	assert.Contains(t, logs.All()[0].Message, "Failed to create in-cluster K8s config for LeaseWriter")
+}
+
+func TestStart_LeaseWriterHostInfoByMode(t *testing.T) {
+	origGetEnv, origGetK8sConfig := getEnv, getK8sConfig
+	origAzure, origGCE := newAzureHostInfo, newGCEHostInfo
+	defer func() {
+		getEnv, getK8sConfig = origGetEnv, origGetK8sConfig
+		newAzureHostInfo, newGCEHostInfo = origAzure, origGCE
+	}()
+	getK8sConfig = func() (*rest.Config, error) { return nil, errors.New("not in cluster") }
+
+	tests := []struct {
+		name      string
+		mode      string
+		k8sMode   string
+		ciVersion string
+		wantAzure bool
+		wantGCE   bool
+	}{
+		{name: "AKS", mode: config.ModeAzureVM, k8sMode: config.ModeAKS, ciVersion: "1", wantAzure: true},
+		{name: "GKE", mode: config.ModeGCE, k8sMode: config.ModeGKE, ciVersion: "1", wantGCE: true},
+		{name: "Azure VM without Kubernetes", mode: config.ModeAzureVM, ciVersion: "1"},
+		{name: "GCE VM without Kubernetes", mode: config.ModeGCE, ciVersion: "1"},
+		{name: "AKS without OTEL_CI_VERSION", mode: config.ModeAzureVM, k8sMode: config.ModeAKS},
+		{name: "GKE without OTEL_CI_VERSION", mode: config.ModeGCE, k8sMode: config.ModeGKE},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var azureCalls, gceCalls int
+			newAzureHostInfo = func(<-chan struct{}, *zap.Logger) HostInfo { azureCalls++; return &cloudHostInfo{} }
+			newGCEHostInfo = func(<-chan struct{}, *zap.Logger) HostInfo { gceCalls++; return &cloudHostInfo{} }
+			getEnv = func(key string) string {
+				switch key {
+				case envconfig.OtelCIVersion:
+					return tt.ciVersion
+				case "K8S_NODE_NAME":
+					return "node-1"
+				}
+				return ""
+			}
+
+			e := &EntityStore{
+				logger: zap.NewNop(),
+				config: &Config{Mode: tt.mode, KubernetesMode: tt.k8sMode},
+			}
+			require.NoError(t, e.Start(context.Background(), nil))
+			t.Cleanup(func() { _ = e.Shutdown(context.Background()) })
+
+			assert.Equal(t, tt.wantAzure, azureCalls == 1, "azure host info")
+			assert.Equal(t, tt.wantGCE, gceCalls == 1, "gce host info")
+		})
+	}
 }
