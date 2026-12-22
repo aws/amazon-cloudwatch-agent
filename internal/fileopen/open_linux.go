@@ -7,7 +7,9 @@ package fileopen
 
 import (
 	"errors"
+	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 
@@ -314,8 +316,8 @@ func checkLinks(name string, r *resolved) error {
 	}
 	if !canSwitchIdentity() {
 		for _, l := range r.links {
-			if l.uid != r.stat.Uid {
-				return refused(name, ReasonOwnerMismatch, int(l.uid), nil)
+			if err := linkOwnsTarget(name, l, r, nil); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -327,6 +329,17 @@ func checkLinks(name string, r *resolved) error {
 		}
 		checked[l.uid] = true
 		id, err := lookupOwner(l.uid)
+		if noUserEntry(err) {
+			// The agent cannot open the target as an owner that has no user database
+			// entry, for example in a container image without /etc/passwd. Apply the
+			// rule used when the agent cannot switch identity instead. Like that rule, it
+			// does not check that the owner can reach the target, and for Remove the
+			// target is the directory that holds the file.
+			if err := linkOwnsTarget(name, l, r, err); err != nil {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			return refused(name, ReasonCheckFailed, int(l.uid), err)
 		}
@@ -341,6 +354,21 @@ func checkLinks(name string, r *resolved) error {
 		}
 	}
 	return nil
+}
+
+// linkOwnsTarget refuses name unless the owner of l also owns the resolved target.
+func linkOwnsTarget(name string, l link, r *resolved, cause error) error {
+	if l.uid != r.stat.Uid {
+		return refused(name, ReasonOwnerMismatch, int(l.uid), cause)
+	}
+	return nil
+}
+
+// noUserEntry reports whether a lookup failed because the user database has no
+// entry for the owner or is missing.
+func noUserEntry(err error) bool {
+	var unknown user.UnknownUserIdError
+	return errors.As(err, &unknown) || errors.Is(err, fs.ErrNotExist)
 }
 
 func (r *resolved) openRead(name string) (*os.File, error) {

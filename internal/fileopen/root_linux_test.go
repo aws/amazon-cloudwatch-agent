@@ -76,6 +76,7 @@ func TestRootOutcomes(t *testing.T) {
 	public := f.file(t, "public", 0o644, 0, 0)
 	group := f.file(t, "group", 0o640, 0, f.daemonGid)
 	nobodyOnly := f.file(t, "nobody-only", 0o600, f.nobody, f.nobodyGid)
+	unknownOwned := f.file(t, "unknown-owned", 0o600, 54321, 54321)
 
 	for name, tc := range map[string]struct {
 		path   string
@@ -83,18 +84,20 @@ func TestRootOutcomes(t *testing.T) {
 		reason Reason
 		owner  int
 	}{
-		"RootLinkToRootOnlyFile":     {path: f.link(t, "root-secret.log", secret, 0), want: "secret\n"},
-		"UserLinkToRootOnlyFile":     {path: f.link(t, "nobody-secret.log", secret, f.nobody), reason: ReasonOwnerCannotRead, owner: f.nobody},
-		"UserLinkToReadableFile":     {path: f.link(t, "nobody-public.log", public, f.nobody), want: "public\n"},
-		"UserLinkToOtherFilesystem":  {path: f.link(t, "nobody-status.log", "/proc/self/status", f.nobody), reason: ReasonOtherFilesystem, owner: f.nobody},
-		"GroupMemberLink":            {path: f.link(t, "daemon-group.log", group, f.daemon), want: "group\n"},
-		"NonMemberLinkToGroupFile":   {path: f.link(t, "nobody-group.log", group, f.nobody), reason: ReasonOwnerCannotRead, owner: f.nobody},
-		"OwnerWithoutPasswdEntry":    {path: f.link(t, "unknown-public.log", public, 54321), reason: ReasonCheckFailed, owner: 54321},
-		"ChainEveryOwnerCanRead":     {path: f.link(t, "chain-ok.log", f.link(t, "chain-ok-inner", nobodyOnly, f.nobody), f.nobody), want: "nobody-only\n"},
-		"ChainOneOwnerCannotRead":    {path: f.link(t, "chain-bad.log", f.link(t, "chain-bad-inner", nobodyOnly, f.daemon), f.nobody), reason: ReasonOwnerCannotRead, owner: f.daemon},
-		"RootLinkToUserLinkToSecret": {path: f.link(t, "root-nobody.log", f.link(t, "root-nobody-inner", secret, f.nobody), 0), reason: ReasonOwnerCannotRead, owner: f.nobody},
-		"UserDirectoryLinkToRootDir": {path: filepath.Join(f.link(t, "nobody-etc", f.dir, f.nobody), "secret"), reason: ReasonOwnerCannotRead, owner: f.nobody},
-		"UserDirectoryLinkReadable":  {path: filepath.Join(f.link(t, "nobody-dir", f.dir, f.nobody), "public"), want: "public\n"},
+		"RootLinkToRootOnlyFile":            {path: f.link(t, "root-secret.log", secret, 0), want: "secret\n"},
+		"UserLinkToRootOnlyFile":            {path: f.link(t, "nobody-secret.log", secret, f.nobody), reason: ReasonOwnerCannotRead, owner: f.nobody},
+		"UserLinkToReadableFile":            {path: f.link(t, "nobody-public.log", public, f.nobody), want: "public\n"},
+		"UserLinkToOtherFilesystem":         {path: f.link(t, "nobody-status.log", "/proc/self/status", f.nobody), reason: ReasonOtherFilesystem, owner: f.nobody},
+		"GroupMemberLink":                   {path: f.link(t, "daemon-group.log", group, f.daemon), want: "group\n"},
+		"NonMemberLinkToGroupFile":          {path: f.link(t, "nobody-group.log", group, f.nobody), reason: ReasonOwnerCannotRead, owner: f.nobody},
+		"OwnerWithoutPasswdEntry":           {path: f.link(t, "unknown-public.log", public, 54321), reason: ReasonOwnerMismatch, owner: 54321},
+		"OwnerWithoutPasswdEntryOwnsTarget": {path: f.link(t, "unknown-owned.log", unknownOwned, 54321), want: "unknown-owned\n"},
+		"OwnerWithoutPasswdEntryDirectory":  {path: filepath.Join(f.link(t, "unknown-dir", f.dir, 54321), "unknown-owned"), want: "unknown-owned\n"},
+		"ChainEveryOwnerCanRead":            {path: f.link(t, "chain-ok.log", f.link(t, "chain-ok-inner", nobodyOnly, f.nobody), f.nobody), want: "nobody-only\n"},
+		"ChainOneOwnerCannotRead":           {path: f.link(t, "chain-bad.log", f.link(t, "chain-bad-inner", nobodyOnly, f.daemon), f.nobody), reason: ReasonOwnerCannotRead, owner: f.daemon},
+		"RootLinkToUserLinkToSecret":        {path: f.link(t, "root-nobody.log", f.link(t, "root-nobody-inner", secret, f.nobody), 0), reason: ReasonOwnerCannotRead, owner: f.nobody},
+		"UserDirectoryLinkToRootDir":        {path: filepath.Join(f.link(t, "nobody-etc", f.dir, f.nobody), "secret"), reason: ReasonOwnerCannotRead, owner: f.nobody},
+		"UserDirectoryLinkReadable":         {path: filepath.Join(f.link(t, "nobody-dir", f.dir, f.nobody), "public"), want: "public\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Open(tc.path, Trusted)
@@ -237,4 +240,29 @@ func TestRootRemove(t *testing.T) {
 	rootLink := f.link(t, "root-private", private, 0)
 	require.NoError(t, Remove(filepath.Join(rootLink, "app.log"), Trusted))
 	assert.NoFileExists(t, target)
+}
+
+func TestRootRemoveOwnerWithoutPasswdEntry(t *testing.T) {
+	f := newRootFixture(t)
+	const unknown = 54321
+	owned := filepath.Join(f.dir, "unknown-owned")
+	require.NoError(t, os.Mkdir(owned, 0o755))
+	require.NoError(t, os.Chown(owned, unknown, unknown))
+	ownedFile := filepath.Join(owned, "app.log")
+	writeFile(t, ownedFile, "x\n", 0o644)
+	require.NoError(t, os.Chown(ownedFile, unknown, unknown))
+	link := f.link(t, "unknown-owned-link", owned, unknown)
+	require.NoError(t, Remove(filepath.Join(link, "app.log"), Trusted))
+	assert.NoFileExists(t, ownedFile)
+
+	rootDir := filepath.Join(f.dir, "root-dir")
+	require.NoError(t, os.Mkdir(rootDir, 0o755))
+	rootDirFile := filepath.Join(rootDir, "app.log")
+	writeFile(t, rootDirFile, "x\n", 0o644)
+	require.NoError(t, os.Chown(rootDirFile, unknown, unknown))
+	rootDirLink := f.link(t, "unknown-root-dir-link", rootDir, unknown)
+	err := Remove(filepath.Join(rootDirLink, "app.log"), Trusted)
+	assertRefused(t, err, ReasonOwnerMismatch)
+	assert.Equal(t, unknown, err.(*RefusedError).Owner)
+	assert.FileExists(t, rootDirFile)
 }
