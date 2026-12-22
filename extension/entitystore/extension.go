@@ -108,8 +108,7 @@ func (e *EntityStore) Start(ctx context.Context, _ component.Host) error {
 		// AKS and GKE nodes publish the same node metadata Lease as EC2 nodes.
 		if e.kubernetesMode != "" && getEnv(envconfig.OtelCIVersion) != "" {
 			if e.mode == config.ModeAzureVM {
-				// No node label fallback until its values are verified against Azure IMDS.
-				e.startLeaseWriter(newAzureHostInfo(e.done, e.logger), nil)
+				e.startLeaseWriter(newAzureHostInfo(e.done, e.logger), &azureNodeLabelKeys)
 			} else {
 				e.startLeaseWriter(newGCEHostInfo(e.done, e.logger), &gkeNodeLabelKeys)
 			}

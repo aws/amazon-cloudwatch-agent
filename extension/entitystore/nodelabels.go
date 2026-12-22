@@ -33,6 +33,15 @@ var gkeNodeLabelKeys = nodeLabelKeys{
 	availabilityZone: "topology.kubernetes.io/zone",
 }
 
+// azureNodeLabelKeys: on AKS node.kubernetes.io/instance-type equals IMDS vmSize
+// exactly, case included. The zone label is the fault domain ("0") when the node
+// pool has no availability zones, where IMDS reports no zone, so it is not used.
+// The host name label equals the computer name but not compute.name, the image has
+// no equivalent label, and the host ID is not in any label.
+var azureNodeLabelKeys = nodeLabelKeys{
+	instanceType: "node.kubernetes.io/instance-type",
+}
+
 // nodeLabelHostInfo returns the wrapped HostInfo's values and, only where one is
 // empty, the value of the configured node label.
 type nodeLabelHostInfo struct {

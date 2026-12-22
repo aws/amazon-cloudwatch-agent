@@ -173,12 +173,22 @@ type azureComputeProvider interface {
 
 // newAzureHostInfo and newGCEHostInfo are vars so tests can stub the metadata services.
 var newAzureHostInfo = func(done <-chan struct{}, logger *zap.Logger) HostInfo {
-	return startCloudHostInfo(azureFetcher(azuremeta.NewProvider()), nil, 0, done, logger)
+	fetch := azureFetcher(azuremeta.NewProvider(), newAzureImageSource(azureComputeEndpoint), logger)
+	return startCloudHostInfo(fetch, azureIncomplete, hostInfoRefreshInterval, done, logger)
 }
 
-// azureFetcher reads the VM's compute document from Azure IMDS. IMDS reports no
-// image ID for the VM, so it stays empty.
-func azureFetcher(p azureComputeProvider) func(context.Context) (hostFields, error) {
+// azureIncomplete reports whether the image could still be found later. A VM made
+// from a specialized disk has none, which only costs a cheap refetch.
+func azureIncomplete(f hostFields) bool {
+	return f.imageID == ""
+}
+
+// azureFetcher reads the VM's compute document from Azure IMDS. host.name is the
+// OS computer name, as the resource detector reports it, because on AKS compute.name
+// is the scale set instance name (..._0) and matches no Kubernetes name; compute.name
+// is the fallback when the computer name is empty. The contrib provider does not
+// parse the image, so it comes from a second IMDS request that is allowed to fail.
+func azureFetcher(p azureComputeProvider, img azureImageSource, logger *zap.Logger) func(context.Context) (hostFields, error) {
 	return func(ctx context.Context) (hostFields, error) {
 		md, err := p.Metadata(ctx)
 		if err != nil {
@@ -187,13 +197,90 @@ func azureFetcher(p azureComputeProvider) func(context.Context) (hostFields, err
 		if md.VMID == "" {
 			return hostFields{}, errMissingInstanceID
 		}
-		return hostFields{
+		hostname := md.OSProfile.ComputerName
+		if hostname == "" {
+			hostname = md.Name
+		}
+		f := hostFields{
 			instanceID:       md.VMID,
-			hostname:         md.Name,
+			hostname:         hostname,
 			instanceType:     md.VMSize,
 			availabilityZone: md.AvailabilityZone,
-		}, nil
+		}
+		if img != nil {
+			image, err := img.image(ctx)
+			if err != nil {
+				logger.Debug("Could not read the image from Azure IMDS", zap.Error(err))
+			}
+			f.imageID = image
+		}
+		return f, nil
 	}
+}
+
+const azureComputeEndpoint = "http://169.254.169.254/metadata/instance/compute?api-version=2021-02-01&format=json"
+
+// azureImageSource returns the VM's image identifier, or "" if IMDS has none.
+type azureImageSource interface {
+	image(ctx context.Context) (string, error)
+}
+
+type imdsImageSource struct {
+	endpoint string
+	client   *http.Client
+}
+
+func newAzureImageSource(endpoint string) azureImageSource {
+	return &imdsImageSource{endpoint: endpoint, client: &http.Client{}}
+}
+
+// image reads storageProfile.imageReference from the compute document. An image
+// made from a gallery or a custom image carries a resource ID, which is returned
+// as is. A marketplace image has none, so it is identified as
+// publisher:offer:sku:version, with the version IMDS resolved ("latest" resolves to
+// compute.version) so it names the image the VM really booted. The rest of the
+// document, which includes the admin user name and SSH keys, is never kept.
+func (s *imdsImageSource) image(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.endpoint, http.NoBody)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Metadata", "true")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("azure IMDS returned HTTP %d", resp.StatusCode)
+	}
+	var doc struct {
+		Version        string `json:"version"`
+		StorageProfile struct {
+			ImageReference struct {
+				ID        string `json:"id"`
+				Publisher string `json:"publisher"`
+				Offer     string `json:"offer"`
+				SKU       string `json:"sku"`
+				Version   string `json:"version"`
+			} `json:"imageReference"`
+		} `json:"storageProfile"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return "", err
+	}
+	ref := doc.StorageProfile.ImageReference
+	if ref.ID != "" {
+		return ref.ID, nil
+	}
+	version := doc.Version
+	if version == "" || version == "latest" {
+		version = ref.Version
+	}
+	if ref.Publisher == "" || ref.Offer == "" || ref.SKU == "" || version == "" || version == "latest" {
+		return "", nil
+	}
+	return strings.Join([]string{ref.Publisher, ref.Offer, ref.SKU, version}, ":"), nil
 }
 
 // gceMetadataClient is the part of the GCE metadata client used here.

@@ -42,7 +42,7 @@ func TestAzureFetcher(t *testing.T) {
 		Name:             "aks-nodepool1-vmss000000",
 		VMSize:           "Standard_NC4as_T4_v3",
 		AvailabilityZone: "2",
-	}})(context.Background())
+	}}, nil, zap.NewNop())(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, hostFields{
 		instanceID:       "vm-id-1",
@@ -53,10 +53,10 @@ func TestAzureFetcher(t *testing.T) {
 }
 
 func TestAzureFetcher_Errors(t *testing.T) {
-	_, err := azureFetcher(&fakeAzureProvider{err: errors.New("imds down")})(context.Background())
+	_, err := azureFetcher(&fakeAzureProvider{err: errors.New("imds down")}, nil, zap.NewNop())(context.Background())
 	assert.Error(t, err)
 
-	_, err = azureFetcher(&fakeAzureProvider{md: &azuremeta.ComputeMetadata{Name: "no-id"}})(context.Background())
+	_, err = azureFetcher(&fakeAzureProvider{md: &azuremeta.ComputeMetadata{Name: "no-id"}}, nil, zap.NewNop())(context.Background())
 	assert.ErrorIs(t, err, errMissingInstanceID)
 }
 
