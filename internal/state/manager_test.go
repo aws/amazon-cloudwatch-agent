@@ -5,6 +5,7 @@
 package state
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"math/rand"
@@ -129,6 +130,39 @@ func TestFileRangeManager(t *testing.T) {
 		assert.NotNil(t, got)
 		assert.Len(t, got, 0)
 		assert.EqualValues(t, 0, got.Last().EndOffset())
+	})
+	t.Run("ReadFileRanges/Legacy/NoCopy", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "a/b", MaxPersistedItems: 10}
+		content := []byte("2760\na/b\n100-1056,1640-2760")
+		assert.NoError(t, os.WriteFile(cfg.legacyStateFilePath(), content, FileMode))
+		got, err := ReadFileRanges(cfg)
+		assert.NoError(t, err)
+		assert.EqualValues(t, 2760, got.Last().EndOffset())
+		assert.NoFileExists(t, cfg.StateFilePath())
+		assert.FileExists(t, cfg.legacyStateFilePath())
+	})
+	t.Run("ReadFileRanges/Missing", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "missing.log", MaxPersistedItems: 10}
+		_, err := ReadFileRanges(cfg)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		entries, err := os.ReadDir(tmpDir)
+		assert.NoError(t, err)
+		assert.Empty(t, entries)
+	})
+	t.Run("ReadFileRanges/NameMismatch", func(t *testing.T) {
+		var buf bytes.Buffer
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+		tmpDir := t.TempDir()
+		cfg := ManagerConfig{StateFileDir: tmpDir, Name: "a.log", MaxPersistedItems: 10}
+		assert.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte("10\nb.log"), FileMode))
+		_, err := ReadFileRanges(cfg)
+		assert.ErrorIs(t, err, errStateNameMismatch)
+		assert.Empty(t, buf.String())
 	})
 	t.Run("Restore/Legacy/Copies", func(t *testing.T) {
 		t.Parallel()
@@ -851,4 +885,12 @@ func setModTime(t *testing.T, path string, d time.Duration) {
 	t.Helper()
 	mtime := time.Now().Add(d)
 	assert.NoError(t, os.Chtimes(path, mtime, mtime))
+}
+
+func BenchmarkReadFileRangesMissing(b *testing.B) {
+	cfg := ManagerConfig{StateFileDir: b.TempDir(), Name: "missing.log", MaxPersistedItems: 10}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_, _ = ReadFileRanges(cfg)
+	}
 }

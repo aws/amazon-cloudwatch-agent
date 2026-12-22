@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ type LogFile struct {
 	removeTailerSrcCh chan *tailerSrc
 	started           bool
 	links             *linkChecker
+	resumed           map[*FileConfig]map[string]os.FileInfo
 }
 
 var _ logs.LogCollection = (*LogFile)(nil)
@@ -177,16 +179,19 @@ func (t *LogFile) FindLogSrc() []logs.LogSrc {
 		if err != nil {
 			t.Log.Errorf("Failed to find target files for file config %v, with error: %v", fileconfig.FilePath, err)
 		}
-		for _, filename := range targetFiles {
+		for j, filename := range targetFiles {
 			dests, ok := t.configs[fileconfig]
 			if !ok {
 				dests = make(map[string]*tailerSrc)
 				t.configs[fileconfig] = dests
 			}
 
+			// Older partly read files precede the newest file in targetFiles.
+			resumed := fileconfig.AutoRemoval && !fileconfig.PublishMultiLogs && j < len(targetFiles)-1
+
 			if _, ok := dests[filename]; ok {
 				continue
-			} else if fileconfig.AutoRemoval {
+			} else if fileconfig.AutoRemoval && !resumed {
 				// This logic means auto_removal does not work with publish_multi_logs
 				for _, dst := range dests {
 					// Stop all other tailers in favor of the newly found file
@@ -194,11 +199,7 @@ func (t *LogFile) FindLogSrc() []logs.LogSrc {
 				}
 			}
 
-			stateManager := state.NewFileRangeManager(state.ManagerConfig{
-				StateFileDir:      t.FileStateFolder,
-				Name:              filename,
-				MaxPersistedItems: max(1, t.MaxPersistState),
-			})
+			stateManager := state.NewFileRangeManager(t.stateManagerConfig(filename))
 
 			var seekFile *tail.SeekInfo
 			restored, err := stateManager.Restore()
@@ -247,6 +248,10 @@ func (t *LogFile) FindLogSrc() []logs.LogSrc {
 			} else if err != nil {
 				t.Log.Errorf("Failed to tail file %v with error: %v", filename, err)
 				continue
+			}
+			if resumed {
+				t.Log.Infof("Resuming partly read file %v until EOF for auto_removal", filename)
+				tailer.StopAtEOF()
 			}
 			reportHardlink(filename)
 
@@ -315,7 +320,8 @@ func (t *LogFile) getTargetFiles(fileconfig *FileConfig) ([]string, error) {
 
 	var targetFileList []string
 	var targetFileName string
-	var targetModTime time.Time
+	var targetInfo os.FileInfo
+	var olderFiles []matchedFile
 	for matchedFileName, matchedFileInfo := range g.Match() {
 		if t.FileStateFolder != "" && strings.HasPrefix(matchedFileName, t.FileStateFolder) {
 			continue
@@ -340,9 +346,16 @@ func (t *LogFile) getTargetFiles(fileconfig *FileConfig) ([]string, error) {
 			continue
 		}
 		if !fileconfig.PublishMultiLogs {
-			if targetFileName == "" || matchedFileInfo.ModTime().After(targetModTime) {
+			candidate := matchedFile{name: matchedFileName, info: matchedFileInfo}
+			if targetFileName == "" || isNewer(matchedFileName, matchedFileInfo, targetFileName, targetInfo) {
+				if targetFileName != "" {
+					candidate = matchedFile{name: targetFileName, info: targetInfo}
+				}
 				targetFileName = matchedFileName
-				targetModTime = matchedFileInfo.ModTime()
+				targetInfo = matchedFileInfo
+			}
+			if fileconfig.AutoRemoval && candidate.name != targetFileName {
+				olderFiles = append(olderFiles, candidate)
 			}
 		} else {
 			targetFileList = append(targetFileList, matchedFileName)
@@ -351,10 +364,91 @@ func (t *LogFile) getTargetFiles(fileconfig *FileConfig) ([]string, error) {
 	}
 	//If targetFileName != "", it means customer doesn't enable publish_multi_logs feature, targetFileList should be empty in this case.
 	if targetFileName != "" {
-		targetFileList = append(targetFileList, targetFileName)
+		targetFileList = append(t.partlyReadFiles(fileconfig, olderFiles, targetFileName), targetFileName)
 	}
 
 	return targetFileList, nil
+}
+
+type matchedFile struct {
+	name string
+	info os.FileInfo
+}
+
+// partlyReadFiles returns the oldest file whose persisted state leaves part of it unread,
+// or nothing while an older file is still being tailed. Each file is resumed at most once.
+func (t *LogFile) partlyReadFiles(fileconfig *FileConfig, files []matchedFile, newest string) []string {
+	if t.FileStateFolder == "" {
+		return nil
+	}
+	if t.resumed == nil {
+		t.resumed = make(map[*FileConfig]map[string]os.FileInfo)
+	}
+	resumed := t.resumed[fileconfig]
+	if resumed == nil {
+		resumed = make(map[string]os.FileInfo)
+		t.resumed[fileconfig] = resumed
+	}
+	present := make(map[string]struct{}, len(files))
+	for _, f := range files {
+		present[f.name] = struct{}{}
+	}
+	for name := range resumed {
+		if _, ok := present[name]; !ok {
+			delete(resumed, name)
+		}
+	}
+	for name, ts := range t.configs[fileconfig] {
+		if name != newest && !ts.tailer.Abandoned() {
+			return nil
+		}
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return isNewer(files[j].name, files[j].info, files[i].name, files[i].info)
+	})
+	for _, f := range files {
+		if prev, ok := resumed[f.name]; ok && os.SameFile(prev, f.info) {
+			continue
+		}
+		restored, err := state.ReadFileRanges(t.stateManagerConfig(f.name))
+		if err == nil && hasUnreadData(restored, f.info.Size()) {
+			resumed[f.name] = f.info
+			return []string{f.name}
+		}
+	}
+	return nil
+}
+
+// isNewer orders files by modification time, breaking ties by name.
+func isNewer(name string, info os.FileInfo, otherName string, other os.FileInfo) bool {
+	if !info.ModTime().Equal(other.ModTime()) {
+		return info.ModTime().After(other.ModTime())
+	}
+	return name > otherName
+}
+
+// hasUnreadData reports whether the persisted ranges leave part of a file of the given size unread.
+func hasUnreadData(restored state.RangeList, size int64) bool {
+	if restored.Last().EndOffsetInt64() < size {
+		return true
+	}
+	if restored.OnlyUseMaxOffset() {
+		return false
+	}
+	for _, gap := range state.InvertRanges(restored) {
+		if !gap.IsEndOffsetUnbounded() && gap.StartOffsetInt64() < size {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *LogFile) stateManagerConfig(filename string) state.ManagerConfig {
+	return state.ManagerConfig{
+		StateFileDir:      t.FileStateFolder,
+		Name:              filename,
+		MaxPersistedItems: max(1, t.MaxPersistState),
+	}
 }
 
 func (t *LogFile) linkPolicy() *linkChecker {
