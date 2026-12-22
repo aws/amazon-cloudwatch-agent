@@ -8,7 +8,6 @@ import (
 	"log"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -19,16 +18,10 @@ import (
 )
 
 const (
-	defaultRetryCount          = 5
-	defaultBackoffDuration     = 1 * time.Minute
 	EKSClusterNameTagKeyPrefix = "kubernetes.io/cluster/"
 	autoScalingGroupNameTag    = "aws:autoscaling:groupName"
 	HighResolutionTagKey       = "aws:StorageResolution"
 	AggregationIntervalTagKey  = "aws:AggregationInterval"
-)
-
-var (
-	sleeps = []time.Duration{time.Millisecond * 200, time.Millisecond * 400, time.Millisecond * 800, time.Millisecond * 1600, time.Millisecond * 3200}
 )
 
 // TagsCache holds the cached tags for an instance
@@ -51,43 +44,16 @@ func getTagsCache(instanceID string) *TagsCache {
 	return tagsCache
 }
 
-// sleep some back off time before retries. It can be overridden in tests.
-var backoffSleep = func(i int) {
-	backoffDuration := getBackoffDuration(i)
-	log.Printf("W! It is the %v time, going to sleep %v before retrying.", i, backoffDuration)
-	time.Sleep(backoffDuration)
-}
-
-func getBackoffDuration(i int) time.Duration {
-	backoffDuration := defaultBackoffDuration
-	if i >= 0 && i < len(sleeps) {
-		backoffDuration = sleeps[i]
-	}
-	return backoffDuration
-}
-
-// encapsulate the retry logic in this separate method.
-func callFuncWithRetries(fn func() (*ec2.DescribeTagsOutput, error), errorMsg string) (*ec2.DescribeTagsOutput, error) {
-	var err error
-	for i := 0; i <= defaultRetryCount; i++ {
-		var result *ec2.DescribeTagsOutput
-		result, err = fn()
-		if err == nil {
-			return result, nil
-		}
-		// No retry follows the final attempt, so don't sleep or log a retry.
-		// The caller logs the returned error.
-		if i == defaultRetryCount {
-			break
-		}
-		log.Printf("%s Will retry the request: %s", errorMsg, err.Error())
-		backoffSleep(i)
-	}
-	return nil, err
-}
-
 var ec2ClientFactory = createDescribeTagsClient
 
+// createDescribeTagsClient builds the EC2 client used for the tag lookup.
+//
+// Retries are left to the SDK's standard retryer (3 attempts by default,
+// configurable with AWS_MAX_ATTEMPTS or max_attempts). It retries throttling,
+// 5xx and connection errors and does not retry authorization errors such as
+// UnauthorizedOperation. Do not wrap the calls in another retry loop: each
+// outer attempt runs the SDK's attempts again, so a denied or unreachable
+// endpoint multiplies the requests and the time translation is blocked.
 func createDescribeTagsClient(ctx context.Context) (ec2.DescribeTagsAPIClient, error) {
 	region := ec2util.GetEC2UtilSingleton().Region
 	if region == "" {
@@ -105,7 +71,12 @@ func createDescribeTagsClient(ctx context.Context) (ec2.DescribeTagsAPIClient, e
 	return ec2.NewFromConfig(awsCfg), nil
 }
 
-// loadAllTags loads all tags for the instance using retry logic
+// loadAllTags loads all tags for the instance once per process. The tags are
+// published only when every page succeeds. If any DescribeTags call fails
+// after the SDK's retries, the cache stays empty and the lookup is not
+// repeated. The SDK does not retry some errors, such as a permanent credential
+// provider failure (for example, no instance role) or a DNS "no such host";
+// those also leave the cache empty.
 func (tc *TagsCache) loadAllTags(ctx context.Context) {
 	tc.once.Do(func() {
 		ec2Client, err := ec2ClientFactory(ctx)
@@ -133,26 +104,23 @@ func (tc *TagsCache) loadAllTags(ctx context.Context) {
 			Filters: tagFilters,
 		}
 
-		totalTags := 0
+		// Collect every page before publishing, so a failure on a later page
+		// does not leave a partial set of tags in the cache.
+		tags := make(map[string]string)
 		paginator := ec2.NewDescribeTagsPaginator(ec2Client, input)
 		for paginator.HasMorePages() {
-			result, err := callFuncWithRetries(func() (*ec2.DescribeTagsOutput, error) {
-				return paginator.NextPage(ctx)
-			}, "Describe EC2 Tag Fail.")
-
+			result, err := paginator.NextPage(ctx)
 			if err != nil {
 				log.Printf("E! loadAllTags: DescribeTags failed: %v", err)
 				return
 			}
-
-			// Store all tags from this page
 			for _, tag := range result.Tags {
-				tc.tags[*tag.Key] = *tag.Value
+				tags[aws.ToString(tag.Key)] = aws.ToString(tag.Value)
 			}
-			totalTags += len(result.Tags)
 		}
+		tc.tags = tags
 
-		log.Printf("D! loadAllTags: Loaded %d tags", totalTags)
+		log.Printf("D! loadAllTags: Loaded %d tags", len(tags))
 	})
 }
 
