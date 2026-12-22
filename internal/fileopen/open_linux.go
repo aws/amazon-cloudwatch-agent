@@ -328,7 +328,14 @@ func checkLinks(name string, r *resolved) error {
 		checked[l.uid] = true
 		id, err := lookupOwner(l.uid)
 		if err != nil {
-			return refused(name, ReasonCheckFailed, int(l.uid), err)
+			// Without a user database entry for the owner (for example in a container
+			// image that has no /etc/passwd), the agent cannot open the file as the owner.
+			// Apply the rule used when the agent cannot switch identity instead: the
+			// link's owner must own the target.
+			if l.uid != r.stat.Uid {
+				return refused(name, ReasonOwnerMismatch, int(l.uid), nil)
+			}
+			continue
 		}
 		dev, ino, err := openAsOwner(id, name)
 		switch {
