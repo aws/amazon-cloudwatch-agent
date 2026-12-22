@@ -17,11 +17,11 @@ import (
 )
 
 type fakeImageSource struct {
-	image_ string
-	err    error
+	value string
+	err   error
 }
 
-func (f fakeImageSource) image(context.Context) (string, error) { return f.image_, f.err }
+func (f fakeImageSource) image(context.Context) (string, error) { return f.value, f.err }
 
 func azureMD(name, computerName string) *azuremeta.ComputeMetadata {
 	md := &azuremeta.ComputeMetadata{VMID: "vm-1", Name: name, VMSize: "Standard_D2ds_v6"}
@@ -44,7 +44,7 @@ func TestAzureFetcher_HostnameFallsBackToName(t *testing.T) {
 }
 
 func TestAzureFetcher_ImageFromSource(t *testing.T) {
-	f, err := azureFetcher(&fakeAzureProvider{md: azureMD("n", "n")}, fakeImageSource{image_: "img-1"}, zap.NewNop())(context.Background())
+	f, err := azureFetcher(&fakeAzureProvider{md: azureMD("n", "n")}, fakeImageSource{value: "img-1"}, zap.NewNop())(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "img-1", f.imageID)
 }
@@ -75,8 +75,8 @@ func imdsServer(t *testing.T, code int, body string, gotHeader *string) *httptes
 }
 
 func TestIMDSImage(t *testing.T) {
-	// The document also holds secrets (osProfile) that must be ignored.
-	secrets := `"osProfile":{"adminUsername":"azureuser","computerName":"c"},`
+	// The document also holds an osProfile with account details that must be ignored.
+	osProfile := `"osProfile":{"adminUsername":"azureuser","computerName":"c"},`
 	tests := []struct {
 		name string
 		body string
@@ -84,12 +84,12 @@ func TestIMDSImage(t *testing.T) {
 	}{
 		{
 			name: "gallery image (AKS) keeps its resource ID",
-			body: `{` + secrets + `"version":"202612.10.0","storageProfile":{"imageReference":{"id":"/subscriptions/s/resourceGroups/AKS-Ubuntu/providers/Microsoft.Compute/galleries/AKSUbuntu/images/2404gen2containerd/versions/202612.10.0","publisher":"","offer":"","sku":"","version":""}}}`,
+			body: `{` + osProfile + `"version":"202612.10.0","storageProfile":{"imageReference":{"id":"/subscriptions/s/resourceGroups/AKS-Ubuntu/providers/Microsoft.Compute/galleries/AKSUbuntu/images/2404gen2containerd/versions/202612.10.0","publisher":"","offer":"","sku":"","version":""}}}`,
 			want: "/subscriptions/s/resourceGroups/AKS-Ubuntu/providers/Microsoft.Compute/galleries/AKSUbuntu/images/2404gen2containerd/versions/202612.10.0",
 		},
 		{
 			name: "marketplace image uses the resolved version",
-			body: `{` + secrets + `"version":"22.04.202612120","storageProfile":{"imageReference":{"id":"","publisher":"Canonical","offer":"0001-com-ubuntu-server-jammy","sku":"22_04-lts-gen2","version":"latest"}}}`,
+			body: `{` + osProfile + `"version":"22.04.202612120","storageProfile":{"imageReference":{"id":"","publisher":"Canonical","offer":"0001-com-ubuntu-server-jammy","sku":"22_04-lts-gen2","version":"latest"}}}`,
 			want: "Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:22.04.202612120",
 		},
 		{
