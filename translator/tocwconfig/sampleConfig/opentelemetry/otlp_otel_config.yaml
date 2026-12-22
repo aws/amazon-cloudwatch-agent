@@ -202,6 +202,7 @@ processors:
         send_batch_max_size: 10000
         send_batch_size: 10000
         timeout: 30s
+    droporiginalpayload: {}
     resource/opentelemetry:
         attributes:
             - action: upsert
@@ -1036,6 +1037,7 @@ service:
             exporters:
                 - otlp_http/profiles
             processors:
+                - droporiginalpayload
                 - transform/otlp_scope
                 - resource/opentelemetry
                 - resource_detection/opentelemetry
