@@ -68,7 +68,7 @@ func TestGCEFetcher(t *testing.T) {
 		"instance/zone":         "projects/123/zones/us-central1-a",
 		"instance/image":        "projects/cos-cloud/global/images/cos-117",
 	}}
-	fields, err := gceFetcher(c, zap.NewNop())(context.Background())
+	fields, err := gceFetcher(c, nil, zap.NewNop())(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, hostFields{
 		instanceID:       "1234567890",
@@ -85,7 +85,7 @@ func TestGCEFetcher_OptionalPathsMayFail(t *testing.T) {
 		"instance/id":   "42",
 		"instance/zone": "projects/1/zones/europe-west1-b",
 	}}
-	fields, err := gceFetcher(c, zap.NewNop())(context.Background())
+	fields, err := gceFetcher(c, nil, zap.NewNop())(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "42", fields.instanceID)
 	assert.Equal(t, "europe-west1-b", fields.availabilityZone)
@@ -94,7 +94,7 @@ func TestGCEFetcher_OptionalPathsMayFail(t *testing.T) {
 }
 
 func TestGCEFetcher_InstanceIDRequired(t *testing.T) {
-	_, err := gceFetcher(&fakeGCEClient{values: map[string]string{}}, zap.NewNop())(context.Background())
+	_, err := gceFetcher(&fakeGCEClient{values: map[string]string{}}, nil, zap.NewNop())(context.Background())
 	assert.Error(t, err)
 }
 
@@ -115,7 +115,7 @@ func TestStartCloudHostInfo_RetriesUntilSuccess(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
 
-	info := startCloudHostInfo(fetch, done, zap.NewNop())
+	info := startCloudHostInfo(fetch, nil, 0, done, zap.NewNop())
 	assert.Empty(t, info.GetInstanceID(), "empty until the first successful fetch")
 
 	require.Eventually(t, func() bool { return info.GetInstanceID() == "i-1" }, 5*time.Second, 20*time.Millisecond)
@@ -132,7 +132,7 @@ func TestStartCloudHostInfo_StopsOnDone(t *testing.T) {
 		return hostFields{}, errors.New("always failing")
 	}
 	done := make(chan struct{})
-	info := startCloudHostInfo(fetch, done, zap.NewNop())
+	info := startCloudHostInfo(fetch, nil, 0, done, zap.NewNop())
 	require.Eventually(t, func() bool { return calls.Load() >= 1 }, 2*time.Second, 10*time.Millisecond)
 	close(done)
 

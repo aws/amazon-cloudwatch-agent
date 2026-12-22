@@ -708,7 +708,7 @@ func TestStartLeaseWriter_MissingNodeName(t *testing.T) {
 
 	logger, _ := zap.NewDevelopment()
 	e := &EntityStore{logger: logger}
-	e.startLeaseWriter(&e.ec2Info)
+	e.startLeaseWriter(&e.ec2Info, nil)
 	assert.Nil(t, e.leaseWriter, "leaseWriter should be nil when K8S_NODE_NAME is missing")
 }
 
@@ -735,7 +735,7 @@ func TestStartLeaseWriter_K8sConfigFailure(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
 	logger := zap.New(core)
 	e := &EntityStore{logger: logger}
-	e.startLeaseWriter(&e.ec2Info)
+	e.startLeaseWriter(&e.ec2Info, nil)
 	assert.Nil(t, e.leaseWriter, "leaseWriter should be nil when K8s config fails")
 	require.Equal(t, 1, logs.Len())
 	assert.Contains(t, logs.All()[0].Message, "Failed to create in-cluster K8s config for LeaseWriter")
@@ -761,7 +761,7 @@ func TestStartLeaseWriter_DefaultNamespace(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
 	logger := zap.New(core)
 	e := &EntityStore{logger: logger}
-	e.startLeaseWriter(&e.ec2Info)
+	e.startLeaseWriter(&e.ec2Info, nil)
 	// K8s config fails after the default namespace is applied. The error log
 	// confirms we reached the K8s config step (past the namespace default).
 	assert.Nil(t, e.leaseWriter)

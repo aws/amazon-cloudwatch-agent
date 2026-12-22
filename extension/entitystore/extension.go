@@ -98,7 +98,7 @@ func (e *EntityStore) Start(ctx context.Context, _ component.Host) error {
 		if e.kubernetesMode == "" {
 			go e.serviceprovider.startServiceProvider()
 		} else if getEnv(envconfig.OtelCIVersion) != "" {
-			e.startLeaseWriter(&e.ec2Info)
+			e.startLeaseWriter(&e.ec2Info, nil)
 		} else {
 			e.logger.Debug("Skipping LeaseWriter - OTEL_CI_VERSION not set",
 				zap.String("OTEL_CI_VERSION", getEnv(envconfig.OtelCIVersion)),
@@ -108,9 +108,10 @@ func (e *EntityStore) Start(ctx context.Context, _ component.Host) error {
 		// AKS and GKE nodes publish the same node metadata Lease as EC2 nodes.
 		if e.kubernetesMode != "" && getEnv(envconfig.OtelCIVersion) != "" {
 			if e.mode == config.ModeAzureVM {
-				e.startLeaseWriter(newAzureHostInfo(e.done, e.logger))
+				// No node label fallback until its values are verified against Azure IMDS.
+				e.startLeaseWriter(newAzureHostInfo(e.done, e.logger), nil)
 			} else {
-				e.startLeaseWriter(newGCEHostInfo(e.done, e.logger))
+				e.startLeaseWriter(newGCEHostInfo(e.done, e.logger), &gkeNodeLabelKeys)
 			}
 		}
 	}
@@ -267,8 +268,9 @@ func (e *EntityStore) createServiceKeyAttributes(serviceAttr ServiceAttribute) m
 
 // startLeaseWriter initializes and starts the LeaseWriter for publishing
 // instance metadata as a Kubernetes Lease. hostInfo may still be filling in
-// (the LeaseWriter's waitForHostInfo handles the race).
-func (e *EntityStore) startLeaseWriter(hostInfo HostInfo) {
+// (the LeaseWriter's waitForHostInfo handles the race). A non-nil labelKeys
+// makes the writer fall back to those node labels for attributes hostInfo lacks.
+func (e *EntityStore) startLeaseWriter(hostInfo HostInfo, labelKeys *nodeLabelKeys) {
 	if e.leaseWriter != nil {
 		return
 	}
@@ -293,6 +295,9 @@ func (e *EntityStore) startLeaseWriter(hostInfo HostInfo) {
 		return
 	}
 
+	if labelKeys != nil {
+		hostInfo = newNodeLabelHostInfo(hostInfo, clientset.CoreV1().Nodes(), nodeName, *labelKeys, e.logger)
+	}
 	lw := NewLeaseWriter(hostInfo, nodeName, namespace, clientset.CoordinationV1(), e.logger)
 	lw.Start()
 	e.leaseWriter = lw
