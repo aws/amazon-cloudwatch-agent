@@ -7,7 +7,9 @@ package fileopen
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -129,8 +131,13 @@ func TestOpenCheckFailsClosed(t *testing.T) {
 	dir := tempDir(t)
 	writeFile(t, filepath.Join(dir, "app.log"), "line\n", 0o644)
 	require.NoError(t, os.Symlink("app.log", filepath.Join(dir, "alias.log")))
-	(&policy{privileged: true, switchable: true, ownerOpenErr: errIdentity}).install(t)
+	lookupErr := errors.New("invalid passwd entry")
+	(&policy{privileged: true, switchable: true, lookupErr: lookupErr}).install(t)
 	_, err := Open(filepath.Join(dir, "alias.log"), Trusted)
+	assertRefused(t, err, ReasonCheckFailed)
+	assert.ErrorIs(t, err, lookupErr)
+	(&policy{privileged: true, switchable: true, ownerOpenErr: errIdentity}).install(t)
+	_, err = Open(filepath.Join(dir, "alias.log"), Trusted)
 	assertRefused(t, err, ReasonCheckFailed)
 	assert.ErrorIs(t, err, errIdentity)
 	f, err := Open(filepath.Join(dir, "app.log"), Trusted)
@@ -138,38 +145,47 @@ func TestOpenCheckFailsClosed(t *testing.T) {
 	assert.Equal(t, "line\n", readAll(t, f))
 }
 
-func TestOpenLookupFailureUsesOwnerRule(t *testing.T) {
+func TestOpenNoUserEntryUsesOwnerRule(t *testing.T) {
 	skipIfRoot(t)
 	lookupErrs := map[string]error{
-		"NoUserDatabase": &os.PathError{Op: "open", Path: "/etc/passwd", Err: syscall.ENOENT},
-		"UnknownUser":    errors.New("unknown uid"),
+		"NoPasswdFile": &os.PathError{Op: "open", Path: "/etc/passwd", Err: syscall.ENOENT},
+		"UnknownUser":  user.UnknownUserIdError(os.Getuid()),
+		"NoGroupFile":  fmt.Errorf("groups of uid %d: %w", os.Getuid(), &os.PathError{Op: "open", Path: "/etc/group", Err: syscall.ENOENT}),
 	}
 	for name, lookupErr := range lookupErrs {
 		t.Run(name, func(t *testing.T) {
-			p := &policy{privileged: true, switchable: true, lookupErr: lookupErr}
-			p.install(t)
-			dir := tempDir(t)
-			writeFile(t, filepath.Join(dir, "real", "app.log"), "line\n", 0o644)
-			require.NoError(t, os.Symlink("real", filepath.Join(dir, "logs")))
-			require.NoError(t, os.Symlink("app.log", filepath.Join(dir, "real", "alias.log")))
-			for _, path := range []string{"logs/app.log", "real/alias.log", "logs/alias.log"} {
-				f, err := Open(filepath.Join(dir, path), Trusted)
-				require.NoError(t, err, path)
-				assert.Equal(t, "line\n", readAll(t, f), path)
-				assert.NoError(t, Check(filepath.Join(dir, path), Trusted), path)
-			}
-			assert.Zero(t, p.ownerOpens)
-
-			rootFile := "/etc/hostname"
-			var dirStat, rootStat unix.Stat_t
-			require.NoError(t, unix.Stat(dir, &dirStat))
-			if err := unix.Stat(rootFile, &rootStat); err != nil || rootStat.Dev != dirStat.Dev || rootStat.Uid != rootUID {
-				t.Skip("needs a root-owned file on the same filesystem as the temporary directory")
-			}
-			require.NoError(t, os.Symlink(rootFile, filepath.Join(dir, "host.log")))
-			_, err := Open(filepath.Join(dir, "host.log"), Trusted)
-			assertRefused(t, err, ReasonOwnerMismatch)
-			assert.Equal(t, os.Getuid(), err.(*RefusedError).Owner)
+			t.Run("OwnerOwnsTarget", func(t *testing.T) {
+				p := &policy{privileged: true, switchable: true, lookupErr: lookupErr}
+				p.install(t)
+				dir := tempDir(t)
+				writeFile(t, filepath.Join(dir, "real", "app.log"), "line\n", 0o644)
+				require.NoError(t, os.Symlink("real", filepath.Join(dir, "logs")))
+				require.NoError(t, os.Symlink("app.log", filepath.Join(dir, "real", "alias.log")))
+				for _, path := range []string{"logs/app.log", "real/alias.log", "logs/alias.log"} {
+					f, err := Open(filepath.Join(dir, path), Trusted)
+					require.NoError(t, err, path)
+					assert.Equal(t, "line\n", readAll(t, f), path)
+					assert.NoError(t, Check(filepath.Join(dir, path), Trusted), path)
+				}
+				require.NoError(t, Remove(filepath.Join(dir, "logs", "app.log"), Trusted))
+				assert.NoFileExists(t, filepath.Join(dir, "real", "app.log"))
+				assert.Zero(t, p.ownerOpens)
+			})
+			t.Run("OwnerDoesNotOwnTarget", func(t *testing.T) {
+				(&policy{privileged: true, switchable: true, lookupErr: lookupErr}).install(t)
+				dir := tempDir(t)
+				other := "/etc/hostname"
+				var dirStat, otherStat unix.Stat_t
+				require.NoError(t, unix.Stat(dir, &dirStat))
+				if err := unix.Stat(other, &otherStat); err != nil || otherStat.Dev != dirStat.Dev || otherStat.Uid == uint32(os.Getuid()) {
+					t.Skip("needs a file the test user does not own on the same filesystem as the temporary directory")
+				}
+				require.NoError(t, os.Symlink(other, filepath.Join(dir, "host.log")))
+				_, err := Open(filepath.Join(dir, "host.log"), Trusted)
+				assertRefused(t, err, ReasonOwnerMismatch)
+				assert.Equal(t, os.Getuid(), err.(*RefusedError).Owner)
+				assert.ErrorIs(t, err, lookupErr)
+			})
 		})
 	}
 }

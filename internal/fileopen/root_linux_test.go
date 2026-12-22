@@ -241,3 +241,28 @@ func TestRootRemove(t *testing.T) {
 	require.NoError(t, Remove(filepath.Join(rootLink, "app.log"), Trusted))
 	assert.NoFileExists(t, target)
 }
+
+func TestRootRemoveOwnerWithoutPasswdEntry(t *testing.T) {
+	f := newRootFixture(t)
+	const unknown = 54321
+	owned := filepath.Join(f.dir, "unknown-owned")
+	require.NoError(t, os.Mkdir(owned, 0o755))
+	require.NoError(t, os.Chown(owned, unknown, unknown))
+	ownedFile := filepath.Join(owned, "app.log")
+	writeFile(t, ownedFile, "x\n", 0o644)
+	require.NoError(t, os.Chown(ownedFile, unknown, unknown))
+	link := f.link(t, "unknown-owned-link", owned, unknown)
+	require.NoError(t, Remove(filepath.Join(link, "app.log"), Trusted))
+	assert.NoFileExists(t, ownedFile)
+
+	rootDir := filepath.Join(f.dir, "root-dir")
+	require.NoError(t, os.Mkdir(rootDir, 0o755))
+	rootDirFile := filepath.Join(rootDir, "app.log")
+	writeFile(t, rootDirFile, "x\n", 0o644)
+	require.NoError(t, os.Chown(rootDirFile, unknown, unknown))
+	rootDirLink := f.link(t, "unknown-root-dir-link", rootDir, unknown)
+	err := Remove(filepath.Join(rootDirLink, "app.log"), Trusted)
+	assertRefused(t, err, ReasonOwnerMismatch)
+	assert.Equal(t, unknown, err.(*RefusedError).Owner)
+	assert.FileExists(t, rootDirFile)
+}
