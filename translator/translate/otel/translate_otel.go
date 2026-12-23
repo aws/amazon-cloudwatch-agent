@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	"go.opentelemetry.io/collector/component"
@@ -24,9 +23,7 @@ import (
 	"go.uber.org/multierr"
 	"go.uber.org/zap/zapcore"
 
-	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
 	"github.com/aws/amazon-cloudwatch-agent/internal/featuregates"
-	translatorconfig "github.com/aws/amazon-cloudwatch-agent/translator/config"
 	"github.com/aws/amazon-cloudwatch-agent/translator/context"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/agent"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/common"
@@ -53,22 +50,6 @@ import (
 )
 
 var registry = common.NewTranslatorMap[*common.ComponentTranslators, pipeline.ID]()
-
-// needsNodeMetadataLease reports whether this agent runs on a GKE or AKS node with the OTel Container Insights
-// pipeline (OTEL_CI_VERSION is set by the chart). The extension then publishes the node's metadata as a Lease for
-// the cluster scraper to attach to kube-state-metrics series. EKS and EC2 (mode ec2) are not affected, and neither
-// are plain GCE and Azure VMs, which have no Kubernetes mode.
-func needsNodeMetadataLease() bool {
-	ctx := context.CurrentContext()
-	if ctx.KubernetesMode() == "" || os.Getenv(envconfig.OtelCIVersion) == "" {
-		return false
-	}
-	switch ctx.Mode() {
-	case translatorconfig.ModeGCE, translatorconfig.ModeAzureVM:
-		return true
-	}
-	return false
-}
 
 func RegisterPipeline(translators ...pipelinetranslator.Translator) {
 	for _, translator := range translators {
@@ -136,7 +117,7 @@ func translateInternal(jsonConfig interface{}, os string, validate bool) (*otelc
 	// Only add entitystore when pipelines that use the awsentity processor are present.
 	// The node metadata Lease writer lives in the entitystore extension. On GKE and AKS the OTel Container Insights
 	// pipeline needs it even when the JSON config has none of those keys.
-	if !ecsutil.GetECSUtilSingleton().IsECS() && (conf.IsSet(common.MetricsKey) || conf.IsSet(common.LogsKey) || conf.IsSet(common.TracesKey) || needsNodeMetadataLease()) {
+	if !ecsutil.GetECSUtilSingleton().IsECS() && (conf.IsSet(common.MetricsKey) || conf.IsSet(common.LogsKey) || conf.IsSet(common.TracesKey) || common.NeedsNodeMetadataLease()) {
 		pipelines.Translators.Extensions.Set(entitystore.NewTranslator())
 	}
 	if context.CurrentContext().KubernetesMode() != "" {

@@ -45,7 +45,8 @@ func (t *translator) ID() pipeline.ID {
 func (t *translator) Translate(conf *confmap.Conf) (*common.ComponentTranslators, error) {
 	// Self telemetry needs this placeholder too: a config carrying only service::telemetry has no
 	// pipeline, and a pipeline-less service fails validation, so nothing would be emitted at all.
-	if conf == nil || (!conf.IsSet(logAgentKey) && !selftelemetry.Enabled(conf)) {
+	// The node metadata Lease writer (entitystore extension) needs a service to live in, even with nothing to collect.
+	if conf == nil || (!conf.IsSet(logAgentKey) && !selftelemetry.Enabled(conf) && !common.NeedsNodeMetadataLease()) {
 		return nil, &common.MissingKeyError{ID: t.ID(), JsonKey: fmt.Sprint(logAgentKey)}
 	}
 

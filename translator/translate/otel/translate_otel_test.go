@@ -21,6 +21,7 @@ import (
 	_ "github.com/aws/amazon-cloudwatch-agent/translator/registerrules"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/agent"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/common"
+	pipelinetranslator "github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/pipeline"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/pipeline/prometheus"
 	"github.com/aws/amazon-cloudwatch-agent/translator/util/eksdetector"
 )
@@ -402,6 +403,54 @@ func TestEntityStoreForNodeMetadataLease(t *testing.T) {
 			_, hasEntityStore := got.Extensions[entityStoreID]
 			assert.Equal(t, tc.want, hasEntityStore)
 			assert.LessOrEqual(t, countExtensionsOfType(got.Extensions, "entitystore"), 1, "the extension is added at most once")
+		})
+	}
+}
+
+// The chart's agent config on GKE and AKS with only the OTel Container Insights pipeline is just the agent section,
+// which yields no pipelines. The extension must still be produced there, and nowhere else.
+func TestEntityStoreForNodeMetadataLeaseAgentOnlyConfig(t *testing.T) {
+	t.Setenv("K8S_CLUSTER_NAME", "test-cluster")
+	translator.SetTargetPlatform("linux")
+	agentOnly := map[string]interface{}{"agent": map[string]interface{}{"region": "us-east-1"}}
+
+	testCases := map[string]struct {
+		mode           string
+		kubernetesMode string
+		otelCIVersion  string
+		want           bool
+	}{
+		"GKEWithOTelCI":    {mode: config.ModeGCE, kubernetesMode: config.ModeGKE, otelCIVersion: "1.0.0", want: true},
+		"AKSWithOTelCI":    {mode: config.ModeAzureVM, kubernetesMode: config.ModeAKS, otelCIVersion: "1.0.0", want: true},
+		"GKEWithoutOTelCI": {mode: config.ModeGCE, kubernetesMode: config.ModeGKE},
+		"EKSWithOTelCI":    {mode: config.ModeEC2, kubernetesMode: config.ModeEKS, otelCIVersion: "1.0.0"},
+		"GCEVM":            {mode: config.ModeGCE, otelCIVersion: "1.0.0"},
+		"AzureVM":          {mode: config.ModeAzureVM, otelCIVersion: "1.0.0"},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			context.ResetContext()
+			t.Cleanup(context.ResetContext)
+			t.Setenv("OTEL_CI_VERSION", tc.otelCIVersion)
+			context.CurrentContext().SetMode(tc.mode)
+			if tc.kubernetesMode != "" {
+				context.CurrentContext().SetKubernetesMode(tc.kubernetesMode)
+				context.CurrentContext().SetRunInContainer(true)
+			}
+			agent.Global_Config.Region = "us-east-1"
+			t.Cleanup(func() { agent.Global_Config.Region = "" })
+
+			got, err := TranslateWithoutValidation(agentOnly, "linux")
+			if !tc.want {
+				require.Error(t, err)
+				assert.ErrorIs(t, err, pipelinetranslator.ErrNoPipelines)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Contains(t, got.Extensions, component.MustNewID("entitystore"))
+			assert.NotEmpty(t, got.Service.Pipelines, "a service needs a pipeline to start")
 		})
 	}
 }
