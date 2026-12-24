@@ -10,6 +10,16 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 )
 
+// EnvRegion returns the region from the environment (AWS_REGION, then AWS_DEFAULT_REGION),
+// or "" when neither is set.
+func EnvRegion() (string, error) {
+	envCfg, err := config.NewEnvConfig()
+	if err != nil {
+		return "", err
+	}
+	return envCfg.Region, nil
+}
+
 // SharedConfigRegion returns the region from the environment (AWS_REGION, then
 // AWS_DEFAULT_REGION), or else the region of profile in the given shared files. An empty
 // profile and nil file lists mean the SDK defaults; a profile that does not exist yields

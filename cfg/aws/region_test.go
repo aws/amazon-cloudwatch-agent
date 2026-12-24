@@ -107,3 +107,26 @@ func TestSharedConfigRegion(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvRegion(t *testing.T) {
+	testCases := map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"AWS_REGION":         {env: map[string]string{"AWS_REGION": "eu-west-1"}, want: "eu-west-1"},
+		"AWS_DEFAULT_REGION": {env: map[string]string{"AWS_DEFAULT_REGION": "eu-west-2"}, want: "eu-west-2"},
+		"RegionBeatsDefault": {env: map[string]string{"AWS_REGION": "eu-west-1", "AWS_DEFAULT_REGION": "eu-west-2"}, want: "eu-west-1"},
+		"Neither":            {want: ""},
+	}
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			testutil.IsolateAWSSharedConfigEnv(t)
+			for k, v := range testCase.env {
+				t.Setenv(k, v)
+			}
+			got, err := EnvRegion()
+			require.NoError(t, err)
+			assert.Equal(t, testCase.want, got)
+		})
+	}
+}
