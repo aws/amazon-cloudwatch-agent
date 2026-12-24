@@ -1564,7 +1564,9 @@ receivers:
         include_file_path: true
         max_concurrent_files: 100
         operators:
-            - id: extract_metadata_from_filepath
+            - cache:
+                size: 1024
+              id: extract_metadata_from_filepath
               parse_from: attributes["log.file.path"]
               parse_to: resource
               regex: ^.*\/(?P<pod>[^_]+)_(?P<namespace>[^_]+)_(?P<container>.+)-[a-f0-9]{64}\.log$
