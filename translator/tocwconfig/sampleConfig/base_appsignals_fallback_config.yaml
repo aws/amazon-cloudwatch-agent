@@ -179,6 +179,8 @@ exporters:
         auth:
             authenticator: headers_setter/application_signals_logs
         compression: gzip
+        compression_params:
+            level: 4
         encoding: proto
         force_attempt_http2: true
         keepalive:
@@ -201,6 +203,8 @@ exporters:
         auth:
             authenticator: sigv4auth/monitoring
         compression: gzip
+        compression_params:
+            level: 4
         encoding: proto
         force_attempt_http2: true
         keepalive:
