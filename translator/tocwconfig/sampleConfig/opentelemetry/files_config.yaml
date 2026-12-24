@@ -20,6 +20,20 @@ exporters:
             max_interval: 30s
             multiplier: 1.5
             randomization_factor: 0.5
+        sending_queue:
+            batch:
+                flush_timeout: 200ms
+                max_size: 614400
+                min_size: 0
+                partition:
+                    cache_size: 10000
+                    idle_timeout: 1m30s
+                sizer: bytes
+            block_on_overflow: false
+            num_consumers: 10
+            queue_size: 1000
+            sizer: requests
+            wait_for_result: false
         timeout: 30s
         traces_endpoint: ""
         write_buffer_size: 524288
@@ -81,8 +95,8 @@ processors:
         metadata_keys:
             - aws.log.group.name
             - aws.log.stream.name
-        send_batch_max_size: 10000
-        send_batch_size: 10000
+        send_batch_max_size: 1000
+        send_batch_size: 1000
         timeout: 30s
     groupbyattrs/files:
         keys:

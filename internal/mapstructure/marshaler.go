@@ -9,8 +9,10 @@ import (
 
 	"github.com/mitchellh/mapstructure"
 	"go.opentelemetry.io/collector/config/configopaque"
+	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/config/configtls"
 	"go.opentelemetry.io/collector/confmap"
+	"go.opentelemetry.io/collector/exporter/exporterhelper"
 )
 
 func Marshal(rawVal any) (map[string]any, error) {
@@ -31,6 +33,7 @@ func Marshal(rawVal any) (map[string]any, error) {
 func encoderConfig(rawVal any) *EncoderConfig {
 	return &EncoderConfig{
 		EncodeHook: mapstructure.ComposeDecodeHookFunc(
+			SendingQueueHookFunc(),
 			NilHookFunc[configopaque.String](),
 			NilZeroValueHookFunc[configtls.ServerConfig](),
 			TextMarshalerHookFunc(),
@@ -67,5 +70,33 @@ func MarshalerHookFunc(orig any) mapstructure.DecodeHookFuncValue {
 			return nil, err
 		}
 		return conf.ToStringMap(), nil
+	}
+}
+
+// SendingQueueHookFunc encodes an exporter sending_queue and its batch with
+// their sizers. The sizer type's MarshalText has a pointer receiver, so the
+// collector's encoder writes a sizer as null and the collector then falls
+// back to the default sizer (for the batch, items instead of bytes). An unset
+// queue or batch encodes as absent, which keeps the collector's default.
+func SendingQueueHookFunc() mapstructure.DecodeHookFuncValue {
+	return func(from reflect.Value, _ reflect.Value) (any, error) {
+		if !from.IsValid() {
+			return nil, nil
+		}
+		switch v := from.Interface().(type) {
+		case configoptional.Optional[exporterhelper.QueueBatchConfig]:
+			if !v.HasValue() {
+				return nil, nil
+			}
+			return *v.Get(), nil
+		case configoptional.Optional[exporterhelper.BatchConfig]:
+			if !v.HasValue() {
+				return nil, nil
+			}
+			return *v.Get(), nil
+		case exporterhelper.RequestSizerType:
+			return v.String(), nil
+		}
+		return from.Interface(), nil
 	}
 }
