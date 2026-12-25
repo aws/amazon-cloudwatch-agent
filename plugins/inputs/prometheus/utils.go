@@ -4,36 +4,47 @@
 package prometheus
 
 import (
-	"bytes"
-	"fmt"
 	"sort"
 	"strings"
 )
 
-func getTagsKey(pm *PrometheusMetric) *bytes.Buffer {
-	b := new(bytes.Buffer)
+func metricKey(pm *PrometheusMetric, includeName bool) string {
+	const namePrefix = "metricName="
 	keys := make([]string, 0, len(pm.tags))
-	for k := range pm.tags {
+	size := 0
+	for k, v := range pm.tags {
 		keys = append(keys, k)
+		size += len(k) + len(v) + 2 // '=' and ','
+	}
+	if includeName {
+		size += len(namePrefix) + len(pm.metricName) + 1
 	}
 	sort.Strings(keys)
+
+	var b strings.Builder
+	b.Grow(size)
 	for _, k := range keys {
-		_, _ = fmt.Fprintf(b, "%s=%s,", k, pm.tags[k])
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(pm.tags[k])
+		b.WriteByte(',')
 	}
-	return b
+	if includeName {
+		b.WriteString(namePrefix)
+		b.WriteString(pm.metricName)
+		b.WriteByte(',')
+	}
+	return b.String()
 }
 
-// return MetricKey from all tags which is used to merge metrics which are sharing same tags
+// Metrics with the same tags are merged regardless of name.
 func getMetricKeyForMerging(pm *PrometheusMetric) string {
-	return getTagsKey(pm).String()
+	return metricKey(pm, false)
 }
 
-// return uniq MetricKey, which is used to calculate delta of metrics.
+// Delta calculation assumes a metric name and tag set identify a single metric type.
 func getUniqMetricKey(pm *PrometheusMetric) string {
-	buffer := getTagsKey(pm)
-	// We assume there won't be same metricName+tags with different metricType, so that it is not necessary to add metricType into uniqKey.
-	_, _ = fmt.Fprintf(buffer, "metricName=%s,", pm.metricName)
-	return buffer.String()
+	return metricKey(pm, true)
 }
 
 func mergeMetrics(pmb PrometheusMetricBatch) (result []*metricMaterial) {

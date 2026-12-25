@@ -107,3 +107,35 @@ func TestIsInternalMetrics(t *testing.T) {
 	}
 
 }
+
+func TestMetricKeyFormatting(t *testing.T) {
+	pm := &PrometheusMetric{metricName: "http_requests_total"}
+	assert.Empty(t, getMetricKeyForMerging(pm))
+	assert.Equal(t, "metricName=http_requests_total,", getUniqMetricKey(pm))
+
+	pm.tags = map[string]string{"zone": "", "route": "/a%20b,x=y"}
+	assert.Equal(t, "route=/a%20b,x=y,zone=,", getMetricKeyForMerging(pm))
+	assert.Equal(t, "route=/a%20b,x=y,zone=,metricName=http_requests_total,", getUniqMetricKey(pm))
+}
+
+func BenchmarkMetricKey(b *testing.B) {
+	pm := &PrometheusMetric{
+		metricName: "http_requests_total",
+		tags: map[string]string{
+			"instance": "10.0.0.1:8080", "job": "api", "method": "GET",
+			"code": "200", "route": "/users", "namespace": "default",
+		},
+	}
+	b.Run("merge", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			getMetricKeyForMerging(pm)
+		}
+	})
+	b.Run("delta", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			getUniqMetricKey(pm)
+		}
+	})
+}
