@@ -115,7 +115,9 @@ func translateInternal(jsonConfig interface{}, os string, validate bool) (*otelc
 	}
 	// ECS is not in scope for entity association, so we only add the entity store in non ECS platforms.
 	// Only add entitystore when pipelines that use the awsentity processor are present.
-	if !ecsutil.GetECSUtilSingleton().IsECS() && (conf.IsSet(common.MetricsKey) || conf.IsSet(common.LogsKey) || conf.IsSet(common.TracesKey)) {
+	// The node metadata Lease writer lives in the entitystore extension. On GKE and AKS the OTel Container Insights
+	// pipeline needs it even when the JSON config has none of those keys.
+	if !ecsutil.GetECSUtilSingleton().IsECS() && (conf.IsSet(common.MetricsKey) || conf.IsSet(common.LogsKey) || conf.IsSet(common.TracesKey) || common.NeedsNodeMetadataLease()) {
 		pipelines.Translators.Extensions.Set(entitystore.NewTranslator())
 	}
 	if context.CurrentContext().KubernetesMode() != "" {

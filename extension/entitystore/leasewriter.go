@@ -19,19 +19,19 @@ import (
 )
 
 const (
-	defaultLeaseDuration     = int32(7200) // 2 hours
-	defaultRenewInterval     = 1 * time.Hour
-	leaseJitterMax           = 30 * time.Second
-	leaseBackoffInitial      = 1 * time.Second
-	leaseBackoffMax          = 30 * time.Second
-	leaseEC2InfoPollInterval = 5 * time.Second
+	defaultLeaseDuration      = int32(7200) // 2 hours
+	defaultRenewInterval      = 1 * time.Hour
+	leaseJitterMax            = 30 * time.Second
+	leaseBackoffInitial       = 1 * time.Second
+	leaseBackoffMax           = 30 * time.Second
+	leaseHostInfoPollInterval = 5 * time.Second
 )
 
-// LeaseWriter creates and renews a Kubernetes Lease containing IMDS-resolved
+// LeaseWriter creates and renews a Kubernetes Lease containing instance-metadata-resolved
 // node metadata as annotations. The cluster-scraper's NodeMetadataCache watches
 // these Leases to enrich KSM metrics with correct per-node host attributes.
 type LeaseWriter struct {
-	ec2Info       *EC2Info
+	hostInfo      HostInfo
 	nodeName      string
 	namespace     string
 	client        coordinationv1client.LeasesGetter
@@ -42,13 +42,14 @@ type LeaseWriter struct {
 	leaseDuration int32
 	renewInterval time.Duration
 	jitterMax     time.Duration
+	pollInterval  time.Duration
 }
 
 // NewLeaseWriter creates a new LeaseWriter. The nodeName should come from the
 // K8S_NODE_NAME env var (Kubernetes downward API), not from IMDS hostname.
-func NewLeaseWriter(ec2Info *EC2Info, nodeName, namespace string, client coordinationv1client.LeasesGetter, logger *zap.Logger) *LeaseWriter {
+func NewLeaseWriter(hostInfo HostInfo, nodeName, namespace string, client coordinationv1client.LeasesGetter, logger *zap.Logger) *LeaseWriter {
 	return &LeaseWriter{
-		ec2Info:       ec2Info,
+		hostInfo:      hostInfo,
 		nodeName:      nodeName,
 		namespace:     namespace,
 		client:        client,
@@ -57,10 +58,11 @@ func NewLeaseWriter(ec2Info *EC2Info, nodeName, namespace string, client coordin
 		leaseDuration: defaultLeaseDuration,
 		renewInterval: defaultRenewInterval,
 		jitterMax:     leaseJitterMax,
+		pollInterval:  leaseHostInfoPollInterval,
 	}
 }
 
-// Start begins the Lease lifecycle in a goroutine: jitter → wait for EC2Info → create → renew loop.
+// Start begins the Lease lifecycle in a goroutine: jitter → wait for host info → create → renew loop.
 func (lw *LeaseWriter) Start() {
 	lw.wg.Add(1)
 	go lw.run()
@@ -82,8 +84,8 @@ func (lw *LeaseWriter) run() {
 	// Random jitter to prevent thundering herd on cluster-wide DaemonSet rollouts
 	lw.jitterSleep()
 
-	// Wait for EC2Info to be populated
-	if !lw.waitForEC2Info() {
+	// Wait for host info to be populated
+	if !lw.waitForHostInfo() {
 		return
 	}
 
@@ -128,15 +130,15 @@ func (lw *LeaseWriter) jitterSleep() {
 	}
 }
 
-func (lw *LeaseWriter) waitForEC2Info() bool {
+func (lw *LeaseWriter) waitForHostInfo() bool {
 	for {
-		if lw.ec2Info.GetInstanceID() != "" {
+		if lw.hostInfo.GetInstanceID() != "" {
 			return true
 		}
 		select {
 		case <-lw.done:
 			return false
-		case <-time.After(leaseEC2InfoPollInterval):
+		case <-time.After(lw.pollInterval):
 		}
 	}
 }
@@ -149,11 +151,11 @@ func (lw *LeaseWriter) leaseName() string {
 // buildAnnotations returns the IMDS metadata annotations for the Lease.
 func (lw *LeaseWriter) buildAnnotations() map[string]string {
 	return map[string]string{
-		k8slease.AnnotationHostID:   lw.ec2Info.GetInstanceID(),
-		k8slease.AnnotationHostName: lw.ec2Info.GetHostname(),
-		k8slease.AnnotationHostType: lw.ec2Info.GetInstanceType(),
-		k8slease.AnnotationImageID:  lw.ec2Info.GetImageID(),
-		k8slease.AnnotationAZ:       lw.ec2Info.GetAvailabilityZone(),
+		k8slease.AnnotationHostID:   lw.hostInfo.GetInstanceID(),
+		k8slease.AnnotationHostName: lw.hostInfo.GetHostname(),
+		k8slease.AnnotationHostType: lw.hostInfo.GetInstanceType(),
+		k8slease.AnnotationImageID:  lw.hostInfo.GetImageID(),
+		k8slease.AnnotationAZ:       lw.hostInfo.GetAvailabilityZone(),
 	}
 }
 

@@ -98,11 +98,21 @@ func (e *EntityStore) Start(ctx context.Context, _ component.Host) error {
 		if e.kubernetesMode == "" {
 			go e.serviceprovider.startServiceProvider()
 		} else if getEnv(envconfig.OtelCIVersion) != "" {
-			e.startLeaseWriter()
+			e.startLeaseWriter(&e.ec2Info, nil)
 		} else {
 			e.logger.Debug("Skipping LeaseWriter - OTEL_CI_VERSION not set",
 				zap.String("OTEL_CI_VERSION", getEnv(envconfig.OtelCIVersion)),
 			)
+		}
+	case config.ModeAzureVM, config.ModeGCE:
+		// AKS and GKE nodes publish the same node metadata Lease as EC2 nodes. The extension is only loaded when
+		// some config needs it (legacy Container Insights keys or OTel Container Insights), so no further gate.
+		if e.kubernetesMode != "" {
+			if e.mode == config.ModeAzureVM {
+				e.startLeaseWriter(newAzureHostInfo(e.done, e.logger), &azureNodeLabelKeys)
+			} else {
+				e.startLeaseWriter(newGCEHostInfo(e.done, e.logger), &gkeNodeLabelKeys)
+			}
 		}
 	}
 	if e.kubernetesMode != "" {
@@ -257,9 +267,10 @@ func (e *EntityStore) createServiceKeyAttributes(serviceAttr ServiceAttribute) m
 }
 
 // startLeaseWriter initializes and starts the LeaseWriter for publishing
-// IMDS metadata as a Kubernetes Lease. Must be called after ec2Info is
-// initialized (the LeaseWriter's waitForEC2Info handles the race).
-func (e *EntityStore) startLeaseWriter() {
+// instance metadata as a Kubernetes Lease. hostInfo may still be filling in
+// (the LeaseWriter's waitForHostInfo handles the race). A non-nil labelKeys
+// makes the writer fall back to those node labels for attributes hostInfo lacks.
+func (e *EntityStore) startLeaseWriter(hostInfo HostInfo, labelKeys *nodeLabelKeys) {
 	if e.leaseWriter != nil {
 		return
 	}
@@ -284,7 +295,10 @@ func (e *EntityStore) startLeaseWriter() {
 		return
 	}
 
-	lw := NewLeaseWriter(&e.ec2Info, nodeName, namespace, clientset.CoordinationV1(), e.logger)
+	if labelKeys != nil {
+		hostInfo = newNodeLabelHostInfo(hostInfo, clientset.CoreV1().Nodes(), nodeName, *labelKeys, e.logger)
+	}
+	lw := NewLeaseWriter(hostInfo, nodeName, namespace, clientset.CoordinationV1(), e.logger)
 	lw.Start()
 	e.leaseWriter = lw
 }

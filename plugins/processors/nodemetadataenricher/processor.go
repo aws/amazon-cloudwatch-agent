@@ -7,6 +7,7 @@ import (
 	"context"
 	"sync/atomic"
 
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.uber.org/zap"
 
@@ -63,12 +64,20 @@ func (p *nodeMetadataEnricherProcessor) processMetrics(_ context.Context, md pme
 			continue
 		}
 
-		resource.Attributes().PutStr(attrHostID, metadata.HostID)
-		resource.Attributes().PutStr(attrHostName, metadata.HostName)
-		resource.Attributes().PutStr(attrHostType, metadata.HostType)
-		resource.Attributes().PutStr(attrHostImageID, metadata.HostImageID)
-		resource.Attributes().PutStr(attrAvailabilityZone, metadata.AvailabilityZone)
+		// A cloud may not report every attribute (for example Azure has no image ID),
+		// so an empty value must not blank an attribute another processor already set.
+		putIfNotEmpty(resource.Attributes(), attrHostID, metadata.HostID)
+		putIfNotEmpty(resource.Attributes(), attrHostName, metadata.HostName)
+		putIfNotEmpty(resource.Attributes(), attrHostType, metadata.HostType)
+		putIfNotEmpty(resource.Attributes(), attrHostImageID, metadata.HostImageID)
+		putIfNotEmpty(resource.Attributes(), attrAvailabilityZone, metadata.AvailabilityZone)
 	}
 
 	return md, nil
+}
+
+func putIfNotEmpty(attrs pcommon.Map, key, value string) {
+	if value != "" {
+		attrs.PutStr(key, value)
+	}
 }
