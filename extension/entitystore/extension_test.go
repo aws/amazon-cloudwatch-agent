@@ -790,8 +790,11 @@ func TestStart_LeaseWriterHostInfoByMode(t *testing.T) {
 		{name: "GKE", mode: config.ModeGCE, k8sMode: config.ModeGKE, ciVersion: "1", wantGCE: true},
 		{name: "Azure VM without Kubernetes", mode: config.ModeAzureVM, ciVersion: "1"},
 		{name: "GCE VM without Kubernetes", mode: config.ModeGCE, ciVersion: "1"},
-		{name: "AKS without OTEL_CI_VERSION", mode: config.ModeAzureVM, k8sMode: config.ModeAKS},
-		{name: "GKE without OTEL_CI_VERSION", mode: config.ModeGCE, k8sMode: config.ModeGKE},
+		// Legacy Container Insights alone loads the extension without OTEL_CI_VERSION; the writer still runs.
+		{name: "AKS without OTEL_CI_VERSION", mode: config.ModeAzureVM, k8sMode: config.ModeAKS, wantAzure: true},
+		{name: "GKE without OTEL_CI_VERSION", mode: config.ModeGCE, k8sMode: config.ModeGKE, wantGCE: true},
+		{name: "Azure VM without Kubernetes or OTEL_CI_VERSION", mode: config.ModeAzureVM},
+		{name: "GCE VM without Kubernetes or OTEL_CI_VERSION", mode: config.ModeGCE},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -105,8 +105,9 @@ func (e *EntityStore) Start(ctx context.Context, _ component.Host) error {
 			)
 		}
 	case config.ModeAzureVM, config.ModeGCE:
-		// AKS and GKE nodes publish the same node metadata Lease as EC2 nodes.
-		if e.kubernetesMode != "" && getEnv(envconfig.OtelCIVersion) != "" {
+		// AKS and GKE nodes publish the same node metadata Lease as EC2 nodes. The extension is only loaded when
+		// some config needs it (legacy Container Insights keys or OTel Container Insights), so no further gate.
+		if e.kubernetesMode != "" {
 			if e.mode == config.ModeAzureVM {
 				e.startLeaseWriter(newAzureHostInfo(e.done, e.logger), &azureNodeLabelKeys)
 			} else {
