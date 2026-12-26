@@ -28,7 +28,7 @@ func TestProcessor_Process(t *testing.T) {
 	assert.Equal(t, map[string]interface{}{
 		"metrics": map[string]interface{}{
 			"metrics_collected": map[string]interface{}{
-				"disk":    map[string]interface{}{"resources": []string{"*"}, "measurement": []string{"used_percent", "inodes_free"}},
+				"disk":    map[string]interface{}{"resources": []string{"*"}, "ignore_file_system_types": []string{"tmpfs", "devtmpfs", "efivarfs", "tracefs", "squashfs", "overlay"}, "measurement": []string{"used_percent", "inodes_free"}},
 				"diskio":  map[string]interface{}{"resources": []string{"*"}, "measurement": []string{"io_time", "write_bytes", "read_bytes", "writes", "reads"}},
 				"mem":     map[string]interface{}{"measurement": []string{"mem_used_percent"}},
 				"net":     map[string]interface{}{"resources": []string{"*"}, "measurement": []string{"bytes_sent", "bytes_recv", "packets_sent", "packets_recv"}},

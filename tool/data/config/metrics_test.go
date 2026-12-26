@@ -24,7 +24,7 @@ func TestMetrics_ToMap(t *testing.T) {
 			"netstat":  map[string]interface{}{"measurement": []string{"tcp_established", "tcp_time_wait"}},
 			"swap":     map[string]interface{}{"measurement": []string{"swap_used_percent"}},
 			"cpu":      map[string]interface{}{"resources": []string{"*"}, "totalcpu": true, "measurement": []string{"cpu_usage_idle", "cpu_usage_iowait", "cpu_usage_steal", "cpu_usage_guest", "cpu_usage_user", "cpu_usage_system"}},
-			"disk":     map[string]interface{}{"resources": []string{"*"}, "measurement": []string{"used_percent", "inodes_free"}},
+			"disk":     map[string]interface{}{"resources": []string{"*"}, "ignore_file_system_types": []string{"tmpfs", "devtmpfs", "efivarfs", "tracefs", "squashfs", "overlay"}, "measurement": []string{"used_percent", "inodes_free"}},
 			"statsd":   map[string]interface{}{"service_address": ":8125", "metrics_collection_interval": 10, "metrics_aggregation_interval": 60},
 			"collectd": map[string]interface{}{"metrics_aggregation_interval": 60},
 		},

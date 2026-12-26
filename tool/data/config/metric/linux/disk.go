@@ -8,6 +8,9 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent/tool/util"
 )
 
+// ignoredFileSystemTypes have no disk of their own to fill up, but every mount would be billed as custom metrics.
+var ignoredFileSystemTypes = []string{"tmpfs", "devtmpfs", "efivarfs", "tracefs", "squashfs", "overlay"}
+
 type Disk struct {
 	Instances []string
 
@@ -21,6 +24,7 @@ func (config *Disk) ToMap(ctx *runtime.Context) (string, map[string]interface{})
 		resultMap[util.MapKeyInstances] = config.Instances
 	} else {
 		resultMap[util.MapKeyInstances] = []string{"*"}
+		resultMap[util.MapKeyIgnoreFileSystemTypes] = ignoredFileSystemTypes
 	}
 	if ctx.MetricsCollectionInterval != 0 {
 		resultMap[util.MapKeyMetricsCollectionInterval] = ctx.MetricsCollectionInterval

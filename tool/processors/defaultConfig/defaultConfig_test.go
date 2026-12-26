@@ -31,7 +31,7 @@ var basicMetricsConf = map[string]interface{}{
 		"aggregation_dimensions": [][]string{{"InstanceId"}},
 		"append_dimensions":      map[string]interface{}{"AutoScalingGroupName": "${aws:AutoScalingGroupName}", "ImageId": "${aws:ImageId}", "InstanceId": "${aws:InstanceId}", "InstanceType": "${aws:InstanceType}"},
 		"metrics_collected": map[string]interface{}{
-			"disk": map[string]interface{}{"resources": []string{"*"}, "metrics_collection_interval": 60, "measurement": []string{"used_percent"}},
+			"disk": map[string]interface{}{"resources": []string{"*"}, "ignore_file_system_types": []string{"tmpfs", "devtmpfs", "efivarfs", "tracefs", "squashfs", "overlay"}, "metrics_collection_interval": 60, "measurement": []string{"used_percent"}},
 			"mem":  map[string]interface{}{"metrics_collection_interval": 60, "measurement": []string{"mem_used_percent"}}}}}
 
 // standard metrics config
@@ -41,7 +41,7 @@ var standardMetricsConf = map[string]interface{}{
 		"append_dimensions":      map[string]interface{}{"ImageId": "${aws:ImageId}", "InstanceId": "${aws:InstanceId}", "InstanceType": "${aws:InstanceType}", "AutoScalingGroupName": "${aws:AutoScalingGroupName}"},
 		"metrics_collected": map[string]interface{}{
 			"cpu":    map[string]interface{}{"resources": []string{"*"}, "totalcpu": false, "metrics_collection_interval": 60, "measurement": []string{"cpu_usage_idle", "cpu_usage_iowait", "cpu_usage_user", "cpu_usage_system"}},
-			"disk":   map[string]interface{}{"resources": []string{"*"}, "metrics_collection_interval": 60, "measurement": []string{"used_percent", "inodes_free"}},
+			"disk":   map[string]interface{}{"resources": []string{"*"}, "ignore_file_system_types": []string{"tmpfs", "devtmpfs", "efivarfs", "tracefs", "squashfs", "overlay"}, "metrics_collection_interval": 60, "measurement": []string{"used_percent", "inodes_free"}},
 			"diskio": map[string]interface{}{"resources": []string{"*"}, "metrics_collection_interval": 60, "measurement": []string{"io_time"}},
 			"mem":    map[string]interface{}{"metrics_collection_interval": 60, "measurement": []string{"mem_used_percent"}},
 			"swap":   map[string]interface{}{"metrics_collection_interval": 60, "measurement": []string{"swap_used_percent"}}}}}
@@ -54,7 +54,7 @@ var advancedMetricsConf = map[string]interface{}{
 		"metrics_collected": map[string]interface{}{
 			"swap":    map[string]interface{}{"metrics_collection_interval": 60, "measurement": []string{"swap_used_percent"}},
 			"cpu":     map[string]interface{}{"metrics_collection_interval": 60, "measurement": []string{"cpu_usage_idle", "cpu_usage_iowait", "cpu_usage_user", "cpu_usage_system"}, "resources": []string{"*"}, "totalcpu": false},
-			"disk":    map[string]interface{}{"resources": []string{"*"}, "metrics_collection_interval": 60, "measurement": []string{"used_percent", "inodes_free"}},
+			"disk":    map[string]interface{}{"resources": []string{"*"}, "ignore_file_system_types": []string{"tmpfs", "devtmpfs", "efivarfs", "tracefs", "squashfs", "overlay"}, "metrics_collection_interval": 60, "measurement": []string{"used_percent", "inodes_free"}},
 			"diskio":  map[string]interface{}{"resources": []string{"*"}, "metrics_collection_interval": 60, "measurement": []string{"io_time", "write_bytes", "read_bytes", "writes", "reads"}},
 			"mem":     map[string]interface{}{"metrics_collection_interval": 60, "measurement": []string{"mem_used_percent"}},
 			"netstat": map[string]interface{}{"metrics_collection_interval": 60, "measurement": []string{"tcp_established", "tcp_time_wait"}}}}}
