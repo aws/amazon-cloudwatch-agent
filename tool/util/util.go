@@ -37,6 +37,7 @@ const (
 	MapKeyMetricsCollectionInterval = "metrics_collection_interval"
 	MapKeyInstances                 = "resources"
 	MapKeyMeasurement               = "measurement"
+	MapKeyIgnoreFileSystemTypes     = "ignore_file_system_types"
 
 	StandardLogGroupClass         = "STANDARD"
 	InfrequentAccessLogGroupClass = "INFREQUENT_ACCESS"
