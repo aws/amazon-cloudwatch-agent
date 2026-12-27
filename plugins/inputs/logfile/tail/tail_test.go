@@ -4,6 +4,7 @@
 package tail
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/constants"
+	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/tail/watch"
 )
 
 const linesWrittenToFile int = 10
@@ -66,10 +68,11 @@ func (l *testLogger) Info(args ...interface{}) {
 }
 
 func TestNotTailedCompeletlyLogging(t *testing.T) {
+	before := OpenFileCount.Load()
 	tmpfile, tail, tlog := setup(t)
 	defer tearDown(tmpfile)
 
-	readThreelines(t, tail)
+	readThreelines(t, tail, before)
 
 	// Then remove the tmpfile
 	if err := os.Remove(tmpfile.Name()); err != nil {
@@ -79,14 +82,15 @@ func TestNotTailedCompeletlyLogging(t *testing.T) {
 	time.Sleep(exitOnDeletionWaitDuration + exitOnDeletionCheckDuration + 1*time.Second)
 
 	verifyTailerLogging(t, tlog, "File "+tmpfile.Name()+" was deleted, but file content is not tailed completely.")
-	verifyTailerExited(t, tail)
+	verifyTailerExited(t, tail, before)
 }
 
 func TestStopAtEOF(t *testing.T) {
+	before := OpenFileCount.Load()
 	tmpfile, tail, _ := setup(t)
 	defer tearDown(tmpfile)
 
-	readThreelines(t, tail)
+	readThreelines(t, tail, before)
 
 	// Since tail.Wait() will block until the EOF is reached, run it in a goroutine.
 	done := make(chan bool)
@@ -124,7 +128,7 @@ func TestStopAtEOF(t *testing.T) {
 	if err := os.Remove(tmpfile.Name()); err != nil {
 		t.Fatalf("failed to remove temporary log file %v: %v", tmpfile.Name(), err)
 	}
-	verifyTailerExited(t, tail)
+	verifyTailerExited(t, tail, before)
 }
 
 func setup(t *testing.T) (*os.File, *Tail, *testLogger) {
@@ -162,7 +166,7 @@ func setup(t *testing.T) (*os.File, *Tail, *testLogger) {
 	return tmpfile, tail, &tl
 }
 
-func readThreelines(t *testing.T, tail *Tail) {
+func readThreelines(t *testing.T, tail *Tail, before int64) {
 	for i := 0; i < 3; i++ {
 		line := <-tail.Lines
 		if line.Err != nil {
@@ -176,7 +180,7 @@ func readThreelines(t *testing.T, tail *Tail) {
 		tail.ReleaseLine(line) // Release line back to pool
 	}
 	// If file was readable, then expect it to exist.
-	assert.Equal(t, int64(1), OpenFileCount.Load())
+	assert.Equal(t, before+1, OpenFileCount.Load())
 }
 
 func verifyTailerLogging(t *testing.T, tlog *testLogger, expectedErrorMsg string) {
@@ -190,10 +194,10 @@ func verifyTailerLogging(t *testing.T, tlog *testLogger, expectedErrorMsg string
 	}
 }
 
-func verifyTailerExited(t *testing.T, tail *Tail) {
+func verifyTailerExited(t *testing.T, tail *Tail, before int64) {
 	select {
 	case <-tail.Dead():
-		assert.Equal(t, int64(0), OpenFileCount.Load())
+		assert.Equal(t, before, OpenFileCount.Load())
 		return
 	default:
 		t.Errorf("Tailer is still alive after file removed and wait period")
@@ -565,6 +569,138 @@ func TestDynamicBufferPersistentUpgrade(t *testing.T) {
 	assert.True(t, tail.useLargeBuffer, "Should maintain large buffer flag after reopen")
 }
 
+func TestReopenKeepsReleasedFile(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("first\n"), 0o600))
+	tail, err := TailFile(filename, Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tail.Stop()
+	select {
+	case line := <-tail.Lines:
+		assert.Equal(t, "first", line.Text)
+		tail.ReleaseLine(line)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for line")
+	}
+
+	tail.CloseFile()
+	require.NoError(t, tail.Reopen(false))
+	assert.False(t, tail.IsFileClosed())
+
+	tail.CloseFile()
+	require.NoError(t, os.Rename(filename, filename+".1"))
+	require.NoError(t, os.WriteFile(filename, []byte("other\n"), 0o600))
+	err = tail.Reopen(false)
+	assert.ErrorContains(t, err, "was replaced")
+	assert.True(t, tail.IsFileClosed())
+	select {
+	case <-tail.FileDeletedCh:
+	default:
+		t.Fatal("FileDeletedCh is open after the released file was replaced")
+	}
+	assert.ErrorContains(t, tail.Reopen(false), "was replaced")
+}
+
+func TestTruncationReadsSameFile(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("one line that is long enough\n"), 0o600))
+	tail, err := TailFile(filename, Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tail.Stop()
+	next := func() string {
+		select {
+		case line := <-tail.Lines:
+			defer tail.ReleaseLine(line)
+			return line.Text
+		case <-time.After(10 * time.Second):
+			t.Fatal("timeout waiting for line")
+			return ""
+		}
+	}
+	assert.Equal(t, "one line that is long enough", next())
+	descriptor := func() *os.File {
+		tail.fdMu.Lock()
+		defer tail.fdMu.Unlock()
+		return tail.file
+	}
+	before := descriptor()
+	require.NotNil(t, before)
+	time.Sleep(2 * watch.PollDuration)
+	require.NoError(t, os.Truncate(filename, 0))
+	time.Sleep(2 * watch.PollDuration)
+	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_APPEND, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("two\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	assert.Equal(t, "two", next())
+	assert.Same(t, before, descriptor(), "the truncation reopened the file instead of rewinding its descriptor")
+}
+
+func TestTruncationWhileFileReleased(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("one line that is long enough\n"), 0o600))
+	tail, err := TailFile(filename, Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tail.Stop()
+	next := func() string {
+		select {
+		case line, ok := <-tail.Lines:
+			if !ok {
+				t.Fatalf("tailer stopped: %v", tail.Err())
+			}
+			defer tail.ReleaseLine(line)
+			return line.Text
+		case <-time.After(10 * time.Second):
+			t.Fatal("timeout waiting for line")
+			return ""
+		}
+	}
+	assert.Equal(t, "one line that is long enough", next())
+	time.Sleep(2 * watch.PollDuration)
+	tail.CloseFile()
+	require.NoError(t, os.Truncate(filename, 0))
+	time.Sleep(2 * watch.PollDuration)
+	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_APPEND, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("two\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	assert.Equal(t, "two", next())
+}
+
+func TestDescriptorChangesAreSerialized(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("one\ntwo\n"), 0o600))
+	before := OpenFileCount.Load()
+	tail := &Tail{Filename: filename, Config: Config{Logger: &testLogger{}}}
+	require.NoError(t, tail.Reopen(true))
+
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				switch (g + i) % 3 {
+				case 0:
+					tail.CloseFile()
+				case 1:
+					assert.NoError(t, tail.ReopenIfClosed())
+				default:
+					assert.NoError(t, tail.restartTruncated())
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	require.NoError(t, tail.ReopenIfClosed())
+	assert.Equal(t, before+1, OpenFileCount.Load())
+	tail.CloseFile()
+	assert.Equal(t, before, OpenFileCount.Load())
+}
+
 // TestDynamicBufferMaxLineSizeLimit tests behavior when line exceeds MaxLineSize
 func TestDynamicBufferMaxLineSizeLimit(t *testing.T) {
 	tempDir := t.TempDir()
@@ -649,4 +785,226 @@ func TestDynamicBufferMultipleUpgrades(t *testing.T) {
 	// Verify buffer size didn't change (no double upgrade)
 	assert.Equal(t, constants.DefaultMaxEventSize, tail.reader.Size(), "Should maintain 1MB buffer")
 	assert.True(t, tail.useLargeBuffer, "Should continue using large buffer")
+}
+
+func TestReleasedDeletedFileDoesNotBlock(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("first\n"), 0o600))
+	tail := &Tail{
+		Filename:      filename,
+		Config:        Config{Logger: &testLogger{}},
+		FileDeletedCh: make(chan struct{}),
+		watcher:       watch.NewPollingFileWatcher(filename),
+	}
+	defer tail.Kill(nil)
+	require.NoError(t, tail.Reopen(true))
+	tail.CloseFile()
+	require.NoError(t, os.Remove(filename))
+
+	restarted := make(chan error, 1)
+	go func() { restarted <- tail.restartTruncated() }()
+	closed := make(chan struct{})
+	go func() {
+		tail.CloseFile()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("CloseFile blocked while the truncation restart waited for the deleted file")
+	}
+	select {
+	case err := <-restarted:
+		assert.Equal(t, ErrDeletedNotReOpen, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the truncation restart waited for the deleted file")
+	}
+	assert.Equal(t, ErrDeletedNotReOpen, tail.ReopenIfClosed())
+	select {
+	case <-tail.FileDeletedCh:
+	default:
+		t.Fatal("FileDeletedCh is open after the released file was deleted")
+	}
+}
+
+func TestExitOnDeletionAfterStopAtEOF(t *testing.T) {
+	before := OpenFileCount.Load()
+	tmpfile, tail, tlog := setup(t)
+	defer tearDown(tmpfile)
+	t.Cleanup(func() { tail.abandon(errors.New("test cleanup")) })
+
+	readThreelines(t, tail, before)
+
+	tail.StopAtEOF()
+	require.NoError(t, os.Remove(tmpfile.Name()))
+
+	select {
+	case <-tail.Dead():
+	case <-time.After(5 * time.Second):
+		t.Fatal("tailer kept the deleted file open after StopAtEOF")
+	}
+
+	assert.True(t, tail.Abandoned())
+	select {
+	case <-tail.FileDeletedCh:
+	default:
+		t.Error("FileDeletedCh not closed, so the state file would be kept")
+	}
+	assert.Equal(t, errStopAtEOF, tail.Err())
+	assert.False(t, tail.StoppedAtEOF())
+	assert.Equal(t, before, OpenFileCount.Load())
+	verifyTailerLogging(t, tlog, "File "+tmpfile.Name()+" was deleted, but file content is not tailed completely.")
+	assert.Contains(t, strings.Join(tlog.errors, "\n"), "Dropped")
+}
+
+func TestStopAtEOFDeletedFileCaughtUp(t *testing.T) {
+	before := OpenFileCount.Load()
+	tmpfile, tail, tlog := setup(t)
+	defer tearDown(tmpfile)
+	t.Cleanup(func() { tail.abandon(errors.New("test cleanup")) })
+
+	readThreelines(t, tail, before)
+
+	tail.StopAtEOF()
+	require.NoError(t, os.Remove(tmpfile.Name()))
+
+	for i := 0; i < linesWrittenToFile-3; i++ {
+		line := <-tail.Lines
+		tail.ReleaseLine(line)
+	}
+
+	select {
+	case <-tail.Dead():
+	case <-time.After(time.Second):
+		t.Fatal("tailer did not exit after reaching EOF")
+	}
+
+	// Outlive the deletion wait to confirm a finished tailer is not abandoned.
+	time.Sleep(exitOnDeletionWaitDuration + exitOnDeletionCheckDuration)
+	assert.False(t, tail.Abandoned())
+	assert.True(t, tail.StoppedAtEOF())
+	assert.Equal(t, before, OpenFileCount.Load())
+	assert.Empty(t, tlog.errors)
+}
+
+func TestDeletedFileDrainStopsWhenAbandoned(t *testing.T) {
+	before := OpenFileCount.Load()
+	name := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(name, []byte("first\n"), 0600))
+
+	var tl testLogger
+	tail, err := TailFile(name, Config{
+		Logger:                &tl,
+		Follow:                true,
+		MustExist:             true,
+		Poll:                  true,
+		DeletionCheckInterval: 100 * time.Millisecond,
+		DeletionWait:          500 * time.Millisecond,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { tail.abandon(errors.New("test cleanup")) })
+
+	line := <-tail.Lines
+	tail.ReleaseLine(line)
+	time.Sleep(300 * time.Millisecond) // let the tailer wait at EOF
+
+	// Lines are not consumed, so the drain after deletion blocks on the first line.
+	f, err := os.OpenFile(name, os.O_APPEND|os.O_WRONLY, 0600)
+	require.NoError(t, err)
+	_, err = f.WriteString(strings.Repeat("more\n", 100))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.NoError(t, os.Remove(name))
+
+	select {
+	case <-tail.Dead():
+	case <-time.After(5 * time.Second):
+		t.Fatal("tailer kept the deleted file open")
+	}
+	assert.True(t, tail.Abandoned())
+	assert.Equal(t, before, OpenFileCount.Load())
+	assert.Contains(t, tl.errors, "Dropped 1 lines for stopped tail for file "+name)
+}
+
+func TestStoppedAtEOFFalseAfterReadError(t *testing.T) {
+	before := OpenFileCount.Load()
+	tmpfile, tail, _ := setup(t)
+	defer tearDown(tmpfile)
+	t.Cleanup(func() { tail.abandon(errors.New("test cleanup")) })
+
+	readThreelines(t, tail, before)
+	tail.StopAtEOF()
+
+	// Fail the next read from the descriptor.
+	tail.fdMu.Lock()
+	require.NoError(t, tail.file.Close())
+	tail.fdMu.Unlock()
+
+	for line := range tail.Lines {
+		_ = line
+	}
+	<-tail.Dead()
+
+	assert.Equal(t, errStopAtEOF, tail.Err())
+	assert.False(t, tail.StoppedAtEOF())
+}
+
+func tailPartialLastLine(t *testing.T, content string) (*Tail, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	tl, err := TailFile(path, Config{Logger: &testLogger{}, Follow: true, Poll: true, MustExist: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { tl.abandon(errors.New("test cleanup")) })
+	select {
+	case l := <-tl.Lines:
+		require.Equal(t, "first", l.Text)
+		tl.ReleaseLine(l)
+	case <-time.After(2 * time.Second):
+		t.Fatal("first line not read")
+	}
+	return tl, path
+}
+
+func collectLines(t *testing.T, tl *Tail) []string {
+	t.Helper()
+	var got []string
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case l, ok := <-tl.Lines:
+			if !ok {
+				<-tl.Dead()
+				return got
+			}
+			got = append(got, l.Text)
+			tl.ReleaseLine(l)
+		case <-timeout:
+			t.Fatal("tailer did not stop")
+		}
+	}
+}
+
+func TestStopAtEOFSendsLastLineWithoutNewline(t *testing.T) {
+	tl, _ := tailPartialLastLine(t, "first\npartial")
+	time.Sleep(50 * time.Millisecond)
+	tl.StopAtEOF()
+
+	assert.Equal(t, []string{"partial"}, collectLines(t, tl))
+	assert.True(t, tl.StoppedAtEOF())
+}
+
+func TestStopAtEOFWaitsForLastLineToComplete(t *testing.T) {
+	tl, path := tailPartialLastLine(t, "first\npar")
+	time.Sleep(50 * time.Millisecond)
+	tl.StopAtEOF()
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("tial\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	assert.Equal(t, []string{"partial"}, collectLines(t, tl))
+	assert.True(t, tl.StoppedAtEOF())
 }

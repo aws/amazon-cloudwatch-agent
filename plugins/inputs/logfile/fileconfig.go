@@ -16,6 +16,8 @@ import (
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/ianaindex"
 
+	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 	"github.com/aws/amazon-cloudwatch-agent/internal/logscommon"
 	"github.com/aws/amazon-cloudwatch-agent/logs"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/constants"
@@ -60,6 +62,7 @@ type FileConfig struct {
 	// strategy during backpressure in log processing where AutoRemoval take higher priority. supported values
 	// fd_release: release file descriptor when there is backpressure then reopen the file once backpressure condition is cleared
 	BackpressureMode logscommon.BackpressureMode `toml:"backpressure_mode"`
+	FollowSymlinks   string                      `toml:"follow_symlinks"`
 
 	//Indicate whether to tail the log file from the beginning or not.
 	//The default value for this field should be set as true in configuration.
@@ -100,13 +103,30 @@ type FileConfig struct {
 	BlacklistRegexP *regexp.Regexp
 	//Decoder object
 	Enc         encoding.Encoding
+	LinkMode    fileopen.Mode
 	sampleCount int
 }
 
 // Initialize some variables in the FileConfig object based on the rest info fetched from the configuration file.
 func (config *FileConfig) init() error {
 	var err error
-	if !(config.Encoding == "" || config.Encoding == "utf_8" || config.Encoding == "utf-8" || config.Encoding == "utf8" || config.Encoding == "ascii") {
+	if config.LinkMode, err = linkMode(config.FollowSymlinks, envconfig.GetFollowSymlinks()); err != nil {
+		return fmt.Errorf("follow_symlinks: %w", err)
+	}
+	// Normalise the configured encoding name so UTF-8 is recognised case-insensitively and with either "-" or
+	// "_" as a separator ("UTF-8", "utf_8", "Utf-8", ...). The former guard was case-sensitive and only
+	// accepted the literal spellings "utf-8"/"utf_8"/"utf8"/"ascii", so every other case fell through to
+	// charset.Lookup and set a non-nil Enc. Downstream, logfile.go set IsUTF8 false and tail skipped the
+	// rune-boundary backoff on MaxLineSize cuts, so the UTF-8 decoder in tailersrc.go substituted U+FFFD for
+	// the broken trailing bytes - silent data corruption at every size cut.
+	normalizedEncoding := strings.ToLower(strings.ReplaceAll(config.Encoding, "_", "-"))
+	switch {
+	case config.Encoding == "ascii":
+		// Unchanged: only the exact lowercase "ascii" is treated as UTF-8. Other spellings ("ASCII", "Ascii", ...)
+		// keep their existing behaviour and go through charset.Lookup below, which aliases them to windows-1252.
+	case normalizedEncoding == "" || normalizedEncoding == "utf-8" || normalizedEncoding == "utf8":
+		// Treat as UTF-8: leave Enc nil so the tailer applies the rune-boundary backoff.
+	default:
 		if config.Enc, _ = charset.Lookup(config.Encoding); config.Enc == nil {
 			if config.Enc, _ = ianaindex.IANA.Encoding(config.Encoding); config.Enc == nil {
 				msg := fmt.Sprintf("E! the encoding %s is not supported.", config.Encoding)

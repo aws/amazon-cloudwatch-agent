@@ -8,8 +8,10 @@ package tail
 
 import (
 	"os"
+
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 )
 
-func OpenFile(name string) (file *os.File, err error) {
-	return os.Open(name)
+func OpenFile(name string, mode fileopen.Mode) (*os.File, error) {
+	return fileopen.Open(name, mode)
 }

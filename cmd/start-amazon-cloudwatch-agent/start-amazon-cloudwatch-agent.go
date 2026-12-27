@@ -12,10 +12,9 @@ import (
 	"os/exec"
 	"syscall"
 
-	"gopkg.in/natefinch/lumberjack.v2"
-
 	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
 	"github.com/aws/amazon-cloudwatch-agent/internal/constants"
+	"github.com/aws/amazon-cloudwatch-agent/internal/util/translatedconfig"
 	"github.com/aws/amazon-cloudwatch-agent/tool/paths"
 )
 
@@ -54,14 +53,7 @@ func main() {
 	var writer io.WriteCloser
 
 	if !envconfig.IsRunningInContainer() {
-		writer = &lumberjack.Logger{
-			Filename:   paths.AgentLogFilePath,
-			MaxSize:    100, //MB
-			MaxBackups: 5,   //backup files
-			MaxAge:     7,   //days
-			Compress:   true,
-		}
-
+		writer = openLauncherLog()
 		log.SetOutput(writer)
 	}
 
@@ -80,23 +72,13 @@ func main() {
 }
 
 func printFileContents(path string) {
-	file, err := os.Open(path)
+	b, err := translatedconfig.ReadFile(path)
 	if err != nil {
 		// YAML file may or may not exist and that is okay.
 		if !errors.Is(err, fs.ErrNotExist) {
 			log.Printf("E! Error when printing file(%s) contents, Error is %v \n", path, err)
 		}
 		return
-	}
-	defer func() {
-		if err = file.Close(); err != nil {
-			log.Printf("E! Error when closing file, Error is %v \n", err)
-		}
-	}()
-
-	b, err := io.ReadAll(file)
-	if err != nil {
-		log.Printf("E! Error when reading file(%s), Error is %v \n", path, err)
 	}
 	log.Printf("D! config %v", string(b))
 }

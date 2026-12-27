@@ -4,6 +4,8 @@
 package state
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,7 +13,9 @@ import (
 
 const (
 	// FileMode is the file permissions used for the state file.
-	FileMode = 0644
+	FileMode       = 0644
+	maxFileNameLen = 255
+	nameHashLen    = 16
 )
 
 // Queue handles queued state changes.
@@ -50,7 +54,9 @@ type ManagerConfig struct {
 	SaveInterval time.Duration
 	// MaxPersistedItems is the maximum number of items to persist in the saved state. If zero or negative, the
 	// persistence is unbounded.
-	MaxPersistedItems int
+	MaxPersistedItems      int
+	LegacyName             string
+	KeepLegacyOnTruncation bool
 }
 
 // StateFilePath returns the full path to the state file.
@@ -58,12 +64,40 @@ func (c ManagerConfig) StateFilePath() string {
 	return FilePath(c.StateFileDir, c.StateFilePrefix+c.Name)
 }
 
-// FilePath combines the directory and escaped name.
+func (c ManagerConfig) legacyStateFilePath() string {
+	if c.StateFileDir == "" {
+		return ""
+	}
+	return filepath.Join(c.StateFileDir, escapeFilePath(c.StateFilePrefix+c.Name))
+}
+
 func FilePath(dir, name string) string {
 	if dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, escapeFilePath(name))
+	return filepath.Join(dir, fileName(name))
+}
+
+func fileName(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	suffix := "_" + hex.EncodeToString(sum[:nameHashLen])
+	escaped := escapeFilePath(name)
+	if limit := maxFileNameLen - len(suffix); len(escaped) > limit {
+		escaped = strings.ToValidUTF8(escaped[:limit], "")
+	}
+	return escaped + suffix
+}
+
+func ClearSharedLegacyNames(cfgs []ManagerConfig) {
+	count := make(map[string]int, len(cfgs))
+	for _, cfg := range cfgs {
+		count[cfg.legacyStateFilePath()]++
+	}
+	for i := range cfgs {
+		if count[cfgs[i].legacyStateFilePath()] > 1 {
+			cfgs[i].LegacyName = ""
+		}
+	}
 }
 
 func escapeFilePath(filePath string) string {

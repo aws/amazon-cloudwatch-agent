@@ -9,9 +9,13 @@ package tail
 import (
 	"os"
 
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/tail/winfile"
 )
 
-func OpenFile(name string) (file *os.File, err error) {
+func OpenFile(name string, mode fileopen.Mode) (*os.File, error) {
+	if mode == fileopen.Never {
+		return fileopen.Open(name, mode)
+	}
 	return winfile.OpenFile(name, os.O_RDONLY, 0)
 }

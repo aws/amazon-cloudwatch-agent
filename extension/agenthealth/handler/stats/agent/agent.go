@@ -29,6 +29,9 @@ type Stats struct {
 	RegionType                *string           `json:"rt,omitempty"`
 	Mode                      *string           `json:"m,omitempty"`
 	EntityRejected            *int              `json:"ent,omitempty"`
+	ConfigUserMismatch        *int              `json:"cum,omitempty"`
+	SymlinkDenied             *int              `json:"sld,omitempty"`
+	HardlinkSuspect           *int              `json:"hls,omitempty"`
 	StatusCodes               map[string][5]int `json:"codes,omitempty"` //represents status codes 200,400,408,413,429,
 }
 
@@ -68,6 +71,9 @@ func (s *Stats) Merge(other Stats) {
 	if other.RunningInContainer != nil {
 		s.RunningInContainer = other.RunningInContainer
 	}
+	if other.ConfigUserMismatch != nil {
+		s.ConfigUserMismatch = other.ConfigUserMismatch
+	}
 	if other.RegionType != nil {
 		s.RegionType = other.RegionType
 	}
@@ -76,6 +82,12 @@ func (s *Stats) Merge(other Stats) {
 	}
 	if other.EntityRejected != nil {
 		s.EntityRejected = other.EntityRejected
+	}
+	if other.SymlinkDenied != nil {
+		s.SymlinkDenied = other.SymlinkDenied
+	}
+	if other.HardlinkSuspect != nil {
+		s.HardlinkSuspect = other.HardlinkSuspect
 	}
 	if other.StatusCodes != nil {
 		if s.StatusCodes == nil {

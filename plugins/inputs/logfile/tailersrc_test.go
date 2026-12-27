@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,6 +51,13 @@ func TestTailerSrc(t *testing.T) {
 	statefile, err := os.CreateTemp("", "tailsrctest-state-*.log")
 	defer os.Remove(statefile.Name())
 	require.NoError(t, err, fmt.Sprintf("Failed to create temp file: %v", err))
+	// tail.OpenFileCount is a process-global shared by every tailer in the test
+	// binary. Other tests in this package leave polling tailers open/reopening it
+	// after they return, so this tailer's exact contribution can't be asserted
+	// here without flaking. The open/close accounting is covered deterministically
+	// in isolation by the tail package (tail_test.go), and the event-reading
+	// assertions below already prove the file was opened. beforeCount is kept only
+	// for the tolerant "count returns to <= baseline" check at the end.
 	beforeCount := tail.OpenFileCount.Load()
 	tailer, err := tail.TailFile(file.Name(),
 		tail.Config{
@@ -63,13 +72,12 @@ func TestTailerSrc(t *testing.T) {
 		})
 
 	require.NoError(t, err, fmt.Sprintf("Failed to create tailer src for file %v with error: %v", file, err))
-	require.Equal(t, beforeCount+1, tail.OpenFileCount.Load())
 
-	stateFilePath := statefile.Name()
-	m := state.NewFileRangeManager(state.ManagerConfig{
-		StateFileDir: filepath.Dir(stateFilePath),
-		Name:         filepath.Base(stateFilePath),
-	})
+	stateCfg := state.ManagerConfig{
+		StateFileDir: filepath.Dir(statefile.Name()),
+		Name:         filepath.Base(statefile.Name()),
+	}
+	m := state.NewFileRangeManager(stateCfg)
 
 	ts := NewTailerSrc(
 		"groupName",
@@ -177,11 +185,12 @@ func TestEventDoneCallback(t *testing.T) {
 
 	require.NoError(t, err, fmt.Sprintf("Failed to create tailer src for file %v with error: %v", file, err))
 
-	stateFilePath := statefile.Name()
-	m := state.NewFileRangeManager(state.ManagerConfig{
-		StateFileDir: filepath.Dir(stateFilePath),
-		Name:         filepath.Base(stateFilePath),
-	})
+	stateCfg := state.ManagerConfig{
+		StateFileDir: filepath.Dir(statefile.Name()),
+		Name:         filepath.Base(statefile.Name()),
+	}
+	stateFilePath := stateCfg.StateFilePath()
+	m := state.NewFileRangeManager(stateCfg)
 
 	ts := NewTailerSrc(
 		"groupName",
@@ -408,11 +417,11 @@ func setupTailer(t *testing.T, multiLineFn func(string) bool, maxEventSize int, 
 	err = config.init()
 	assert.NoError(t, err)
 
-	stateFilePath := statefile.Name()
-	m := state.NewFileRangeManager(state.ManagerConfig{
-		StateFileDir: filepath.Dir(stateFilePath),
-		Name:         filepath.Base(stateFilePath),
-	})
+	stateCfg := state.ManagerConfig{
+		StateFileDir: filepath.Dir(statefile.Name()),
+		Name:         filepath.Base(statefile.Name()),
+	}
+	m := state.NewFileRangeManager(stateCfg)
 
 	ts := NewTailerSrc(
 		t.Name(),
@@ -575,4 +584,337 @@ func TestTailerSrcCloseFileDescriptorOnBufferBlock(t *testing.T) {
 	// Final check of OpenFileCount
 	finalCount := tail.OpenFileCount.Load()
 	assert.LessOrEqual(t, finalCount, initialCount, "File count should not increase")
+}
+
+// syncBuffer is a bytes.Buffer that is safe to write from the tailer goroutine while the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestTailerSrcMultiLineGroupSplitAtLineBoundaries checks that a multi-line group that would exceed maxEventSize is
+// published as several events, each within maxEventSize and cut between lines, with no line dropped, including a
+// whitespace-led tail chunk of a line longer than maxEventSize. It also checks the offsets, the stat and the log.
+func TestTailerSrcMultiLineGroupSplitAtLineBoundaries(t *testing.T) {
+	original := multilineWaitPeriod
+	defer resetState(original)
+	// log.SetOutput is process-global, so this test must not run in parallel (it does not call t.Parallel).
+	logOutput := &syncBuffer{}
+	log.SetOutput(logOutput)
+	defer log.SetOutput(os.Stderr)
+
+	const maxEventSize = 100
+	file, err := createTempFile("", "tailsrctest-*.log")
+	require.NoError(t, err)
+	defer os.Remove(file.Name())
+	statefile, err := createTempFile("", "tailsrctest-state-*.log")
+	require.NoError(t, err)
+	defer os.Remove(statefile.Name())
+
+	tailer, err := tail.TailFile(file.Name(), tail.Config{
+		ReOpen:      false,
+		Follow:      true,
+		Location:    &tail.SeekInfo{Whence: io.SeekStart, Offset: 0},
+		MustExist:   true,
+		Pipe:        false,
+		Poll:        true,
+		MaxLineSize: maxEventSize,
+		IsUTF16:     false,
+	})
+	require.NoError(t, err)
+	m := state.NewFileRangeManager(state.ManagerConfig{
+		StateFileDir: filepath.Dir(statefile.Name()),
+		Name:         filepath.Base(statefile.Name()),
+	})
+	isMLStart := regexp.MustCompile(`^[\S]`).MatchString
+	ts := NewTailerSrc(
+		t.Name(), t.Name(), "destination", m, 0,
+		util.InfrequentAccessLogGroupClass, "tailsrctest-*.log", tailer,
+		false, // AutoRemoval
+		isMLStart,
+		nil,
+		parseRFC3339Timestamp,
+		nil, // encoding
+		maxEventSize,
+		1,
+		"",
+	)
+	// The tailer flushes a pending group after 5 quiet ticks, so 200ms gives 1s of slack before a slow CI host fires the
+	// timeout mid-group and splits a written group into two events. The test is about size-based splits, not timing.
+	multilineWaitPeriod = 200 * time.Millisecond
+
+	// A group of 30 short lines (about 400 bytes), a line longer than maxEventSize whose tail chunk starts with a
+	// space, and a final group.
+	var lines []string
+	lines = append(lines, "START one")
+	for i := 0; i < 30; i++ {
+		lines = append(lines, fmt.Sprintf(" continuation %02d", i))
+	}
+	lines = append(lines, strings.Repeat("L", maxEventSize)+" tail of a long line")
+	lines = append(lines, "START two", " last continuation")
+
+	eventCh := make(chan logs.LogEvent, 100)
+	ts.SetOutput(func(evt logs.LogEvent) {
+		if evt != nil {
+			eventCh <- evt
+		}
+	})
+	written := 0
+	for _, line := range lines {
+		n, err := file.WriteString(line + "\n")
+		require.NoError(t, err)
+		written += n
+	}
+	require.NoError(t, file.Sync())
+
+	// The tailer delivers a line longer than maxEventSize as chunks of maxEventSize bytes.
+	var chunks []string
+	for _, line := range lines {
+		for len(line) > maxEventSize {
+			chunks = append(chunks, line[:maxEventSize])
+			line = line[maxEventSize:]
+		}
+		chunks = append(chunks, line)
+	}
+	// The expected events: a continuation line is appended unless that would exceed maxEventSize, in which case it
+	// starts a new event.
+	var expected []string
+	cuts := 0
+	buf := ""
+	for _, chunk := range chunks {
+		switch {
+		case isMLStart(chunk) || buf == "":
+			if buf != "" {
+				expected = append(expected, buf)
+			}
+			buf = chunk
+		case len(buf)+1+len(chunk) > maxEventSize:
+			expected = append(expected, buf)
+			buf = chunk
+			cuts++
+		default:
+			buf += "\n" + chunk
+		}
+	}
+	expected = append(expected, buf)
+	require.Greater(t, cuts, 3, "the test must split the first group several times")
+
+	var received []logs.LogEvent
+	require.Eventually(t, func() bool {
+		for {
+			select {
+			case evt := <-eventCh:
+				received = append(received, evt)
+			default:
+				// Wait until the last event reaches the end of the written file: counting events alone would stop
+				// early if a slow multi-line flush split a group into one extra event.
+				return len(received) > 0 && received[len(received)-1].(*LogEvent).Range().EndOffsetInt64() == int64(written)
+			}
+		}
+	}, 10*time.Second, 50*time.Millisecond)
+
+	var messages []string
+	var receivedLines []string
+	lastEnd := int64(-1)
+	for i, evt := range received {
+		msg := evt.Message()
+		messages = append(messages, msg)
+		assert.LessOrEqual(t, len(msg), maxEventSize, "event %d", i)
+		receivedLines = append(receivedLines, strings.Split(msg, "\n")...)
+		// Offsets never move back. The chunks of a long line from one read share its offset, so they can be equal.
+		end := evt.(*LogEvent).Range().EndOffsetInt64()
+		assert.GreaterOrEqual(t, end, lastEnd, "event %d", i)
+		lastEnd = end
+	}
+	assert.Equal(t, expected, messages)
+	// No line is dropped: the events hold every chunk the tailer delivered, in order.
+	assert.Equal(t, chunks, receivedLines)
+	// Every event that starts with a continuation line was cut from the event before it.
+	assert.True(t, strings.HasPrefix(messages[1], " continuation"))
+	assert.Contains(t, messages, " tail of a long line")
+	assert.EqualValues(t, written, lastEnd, "the last event ends at the end of the file")
+
+	statKey := fmt.Sprintf("logfile_%s_%s_messages_multiLineSplit", t.Name(), t.Name())
+	assert.EqualValues(t, cuts, profiler.Profiler.GetStats()[statKey])
+	// The log line is throttled: once for all the cuts.
+	assert.Equal(t, 1, strings.Count(logOutput.String(), "so it was split into several log events at line boundaries"))
+
+	require.NoError(t, os.Remove(file.Name()))
+}
+
+func TestReopenReleasedStopsOnReplacedFile(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("first\n"), 0o600))
+	tailer, err := tail.TailFile(filename, tail.Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tailer.Stop()
+	select {
+	case line := <-tailer.Lines:
+		assert.Equal(t, "first", line.Text)
+		tailer.ReleaseLine(line)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for line")
+	}
+	ts := &tailerSrc{tailer: tailer}
+
+	tailer.CloseFile()
+	ts.reopenReleased()
+	assert.False(t, tailer.IsFileClosed())
+
+	tailer.CloseFile()
+	require.NoError(t, os.Rename(filename, filename+".1"))
+	require.NoError(t, os.WriteFile(filename, []byte("other\n"), 0o600))
+	ts.reopenReleased()
+	select {
+	case _, ok := <-tailer.Lines:
+		for ok {
+			_, ok = <-tailer.Lines
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("tailer kept running after its released file was replaced")
+	}
+	assert.ErrorContains(t, tailer.Err(), "was replaced")
+}
+
+func TestReopenReleasedReplacedFileRemovesState(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("first\nsecond\n"), 0o600))
+	stateDir := t.TempDir()
+	stateCfg := state.ManagerConfig{StateFileDir: stateDir, Name: filename, MaxPersistedItems: 10}
+	legacyPath := filepath.Join(stateDir, strings.NewReplacer("/", "_", " ", "_", ":", "_").Replace(filepath.ToSlash(filename)))
+	require.NoError(t, os.WriteFile(legacyPath, []byte("6\n"+filename+"\n0-6"), state.FileMode))
+	m := state.NewFileRangeManager(stateCfg)
+	_, err := m.Restore()
+	require.NoError(t, err)
+	require.FileExists(t, stateCfg.StateFilePath())
+
+	tailer, err := tail.TailFile(filename, tail.Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tailer.Stop()
+	select {
+	case line := <-tailer.Lines:
+		assert.Equal(t, "first", line.Text)
+		tailer.ReleaseLine(line)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for line")
+	}
+	ts := NewTailerSrc("group", "stream", "destination", m, 0, util.InfrequentAccessLogGroupClass, "app.log", tailer,
+		false, nil, nil, parseRFC3339Timestamp, nil, constants.DefaultMaxEventSize, 1,
+		logscommon.LogBackpressureModeFDRelease)
+	defer ts.Stop()
+
+	tailer.CloseFile()
+	require.NoError(t, os.Rename(filename, filename+".1"))
+	require.NoError(t, os.WriteFile(filename, []byte("other\n"), 0o600))
+	ts.reopenReleased()
+
+	assert.Eventually(t, func() bool {
+		_, errCurrent := os.Stat(stateCfg.StateFilePath())
+		_, errLegacy := os.Stat(legacyPath)
+		return os.IsNotExist(errCurrent) && os.IsNotExist(errLegacy)
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestReopenReleasedOtherErrorKeepsState(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod cannot make a file unreadable on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can open a file with mode 0")
+	}
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("first\nsecond\n"), 0o600))
+	stateCfg := state.ManagerConfig{StateFileDir: t.TempDir(), Name: filename, MaxPersistedItems: 10}
+	require.NoError(t, os.WriteFile(stateCfg.StateFilePath(), []byte("6\n"+filename+"\n0-6"), state.FileMode))
+	m := state.NewFileRangeManager(stateCfg)
+	restored, err := m.Restore()
+	require.NoError(t, err)
+	require.Equal(t, uint64(6), restored.Last().EndOffset())
+
+	tailer, err := tail.TailFile(filename, tail.Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tailer.Stop()
+	select {
+	case line := <-tailer.Lines:
+		assert.Equal(t, "first", line.Text)
+		tailer.ReleaseLine(line)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for line")
+	}
+	ts := NewTailerSrc("group", "stream", "destination", m, 0, util.InfrequentAccessLogGroupClass, "app.log", tailer,
+		false, nil, nil, parseRFC3339Timestamp, nil, constants.DefaultMaxEventSize, 1,
+		logscommon.LogBackpressureModeFDRelease)
+	defer ts.Stop()
+
+	tailer.CloseFile()
+	require.NoError(t, os.Chmod(filename, 0))
+	ts.reopenReleased()
+
+	select {
+	case <-tailer.Dead():
+	case <-time.After(5 * time.Second):
+		t.Fatal("tailer kept running after its released file could not be reopened")
+	}
+	assert.ErrorContains(t, tailer.Err(), "permission denied")
+	select {
+	case <-tailer.FileDeletedCh:
+		t.Fatal("a file that could not be reopened was reported as deleted")
+	default:
+	}
+	restored, err = state.NewFileRangeManager(stateCfg).Restore()
+	require.NoError(t, err)
+	assert.Equal(t, uint64(6), restored.Last().EndOffset(), "the state of a file that could not be reopened changed")
+}
+
+func TestReopenReleasedReplacedFileDropsOldTail(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(filename, []byte("first\nsecond\n"), 0o600))
+	stateCfg := state.ManagerConfig{StateFileDir: t.TempDir(), Name: filename, MaxPersistedItems: 10}
+	tailer, err := tail.TailFile(filename, tail.Config{Follow: true, MustExist: true, Poll: true})
+	require.NoError(t, err)
+	defer tailer.Stop()
+	select {
+	case line := <-tailer.Lines:
+		assert.Equal(t, "first", line.Text)
+		tailer.ReleaseLine(line)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for line")
+	}
+	ts := NewTailerSrc("group", "stream", "destination", state.NewFileRangeManager(stateCfg), 0,
+		util.InfrequentAccessLogGroupClass, "app.log", tailer, false, nil, nil, parseRFC3339Timestamp, nil,
+		constants.DefaultMaxEventSize, 1, logscommon.LogBackpressureModeFDRelease)
+	defer ts.Stop()
+
+	tailer.CloseFile()
+	f, err := os.OpenFile(filename, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("third\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.NoError(t, os.Rename(filename, filename+".1"))
+	require.NoError(t, os.WriteFile(filename, []byte("other\n"), 0o600))
+	ts.reopenReleased()
+
+	select {
+	case <-tailer.Dead():
+	case <-time.After(5 * time.Second):
+		t.Fatal("tailer kept running after its released file was replaced")
+	}
+	var rest []string
+	for line := range tailer.Lines {
+		rest = append(rest, line.Text)
+	}
+	assert.Empty(t, rest, "second was being sent and third was written after the release")
 }

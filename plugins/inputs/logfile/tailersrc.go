@@ -5,6 +5,7 @@ package logfile
 
 import (
 	"bytes"
+	"errors"
 	"log"
 	"os"
 	"sync"
@@ -14,14 +15,18 @@ import (
 	"golang.org/x/text/encoding"
 
 	"github.com/aws/amazon-cloudwatch-agent/extension/entitystore"
+	"github.com/aws/amazon-cloudwatch-agent/internal/fileopen"
 	"github.com/aws/amazon-cloudwatch-agent/internal/logscommon"
 	"github.com/aws/amazon-cloudwatch-agent/internal/state"
 	"github.com/aws/amazon-cloudwatch-agent/logs"
 	"github.com/aws/amazon-cloudwatch-agent/plugins/inputs/logfile/tail"
+	"github.com/aws/amazon-cloudwatch-agent/profiler"
 )
 
 const (
 	tailCloseThreshold = 3 * time.Second
+	// The minimum interval between logs that a multi-line group was split into several events, per tailer.
+	warnMultiLineSplitInterval = 5 * time.Minute
 )
 
 var (
@@ -82,6 +87,8 @@ type tailerSrc struct {
 	backpressureFdDrop bool
 	buffer             chan *LogEvent
 	stopOnce           sync.Once
+	// The last time a split multi-line group was logged. Only used by the runTail goroutine.
+	lastMultiLineSplitWarnTime time.Time
 }
 
 // Verify tailerSrc implements LogSrc
@@ -176,6 +183,7 @@ func (ts *tailerSrc) Stop() {
 			close(ts.buffer)
 		}
 	})
+	ts.startTailerOnce.Do(ts.tailer.Halt)
 }
 
 func (ts *tailerSrc) AddCleanUpFn(f func()) {
@@ -191,7 +199,8 @@ func (ts *tailerSrc) Entity() *types.Entity {
 }
 
 func (ts *tailerSrc) runTail() {
-	defer ts.cleanUp()
+	drained := false
+	defer func() { ts.cleanUp(drained) }()
 	t := time.NewTicker(multilineWaitPeriod)
 	defer t.Stop()
 	var init string
@@ -201,7 +210,6 @@ func (ts *tailerSrc) runTail() {
 	if ts.initialStateOffset > 0 {
 		fo.SetInt64(0, ts.initialStateOffset)
 	}
-	ignoreUntilNextEvent := false
 
 	for {
 		select {
@@ -209,6 +217,8 @@ func (ts *tailerSrc) runTail() {
 		case line, ok := <-ts.tailer.Lines:
 			if !ok {
 				ts.publishEvent(msgBuf, fo)
+				<-ts.tailer.Dead()
+				drained = true
 				return
 			}
 
@@ -234,14 +244,16 @@ func (ts *tailerSrc) runTail() {
 				msgBuf.WriteString(text)
 				fo.ShiftInt64(line.Offset)
 				init = ""
-			} else if ts.isMLStart(text) || (!ignoreUntilNextEvent && msgBuf.Len() == 0) {
+			} else if ts.isMLStart(text) || msgBuf.Len() == 0 {
 				init = text
-				ignoreUntilNextEvent = false
-			} else if ignoreUntilNextEvent || msgBuf.Len() >= ts.maxEventSize {
-				ignoreUntilNextEvent = true
-				fo.ShiftInt64(line.Offset)
-				ts.tailer.ReleaseLine(line)
-				continue
+			} else if msgBuf.Len()+1+len(text) > ts.maxEventSize {
+				// Appending this continuation line ("\n" plus the line) would take the event past maxEventSize. Rather
+				// than drop it and the rest of the group, publish the event so far and start a new event with this
+				// line, as for a start line below. The group is cut on a line boundary and nothing is dropped. The
+				// check runs before the append, so an event never grows past maxEventSize unless a single line is
+				// longer than that; the cloudwatchlogs output splits such an event further if needed.
+				ts.reportMultiLineSplit()
+				init = text
 			} else {
 				msgBuf.WriteString("\n")
 				msgBuf.WriteString(text)
@@ -270,6 +282,19 @@ func (ts *tailerSrc) runTail() {
 			return
 		}
 	}
+}
+
+// reportMultiLineSplit counts a multi-line group that was split into several events because it would have exceeded
+// maxEventSize, and logs it at most once per warnMultiLineSplitInterval. The stat is added before the throttle check,
+// so every split is counted, with a key like the one for filtered messages (see ShouldPublish).
+func (ts *tailerSrc) reportMultiLineSplit() {
+	profiler.Profiler.AddStats([]string{"logfile", ts.group, ts.stream, "messages", "multiLineSplit"}, 1)
+	now := time.Now()
+	if now.Sub(ts.lastMultiLineSplitWarnTime) <= warnMultiLineSplitInterval {
+		return
+	}
+	ts.lastMultiLineSplitWarnTime = now
+	log.Printf("W! [logfile] A multi-line log event in file %s would exceed the max_event_size of %d bytes, so it was split into several log events at line boundaries.", ts.tailer.Filename, ts.maxEventSize)
 }
 
 func (ts *tailerSrc) publishEvent(msgBuf bytes.Buffer, fo state.Range) {
@@ -301,11 +326,7 @@ func (ts *tailerSrc) publishEvent(msgBuf bytes.Buffer, fo state.Range) {
 					select {
 					case ts.buffer <- e:
 						// sent event after buffer gets freed up
-						if ts.tailer.IsFileClosed() { // skip file closing if not already closed
-							if err := ts.tailer.Reopen(false); err != nil {
-								log.Printf("E! [logfile] error reopening file %s: %v", ts.tailer.Filename, err)
-							}
-						}
+						ts.reopenReleased()
 						return
 					case <-timer.C:
 						// timer expired without successful send, close file
@@ -319,6 +340,13 @@ func (ts *tailerSrc) publishEvent(msgBuf bytes.Buffer, fo state.Range) {
 		} else {
 			ts.outputFn(e)
 		}
+	}
+}
+
+func (ts *tailerSrc) reopenReleased() {
+	if err := ts.tailer.ReopenIfClosed(); err != nil {
+		log.Printf("W! [logfile] Stopping the tailer for %s: %v", ts.tailer.Filename, err)
+		ts.tailer.Kill(err)
 	}
 }
 
@@ -348,19 +376,51 @@ func (ts *tailerSrc) runSender() {
 	}
 }
 
-func (ts *tailerSrc) cleanUp() {
+func (ts *tailerSrc) cleanUp(drained bool) {
 	if ts.autoRemoval {
-		if err := os.Remove(ts.tailer.Filename); err != nil {
-			log.Printf("W! [logfile] Failed to auto remove file %v: %v", ts.tailer.Filename, err)
-		} else {
-			log.Printf("I! [logfile] Successfully removed file %v with auto_removal feature", ts.tailer.Filename)
-		}
+		ts.removeTailedFile(drained)
 	}
+	ts.tailer.Halt()
 	for _, clf := range ts.cleanUpFns {
 		clf()
 	}
 
 	if ts.outputFn != nil {
 		ts.outputFn(nil) // inform logs agent the tailer src's exit, to stop runSrcToDest
+	}
+}
+
+// removeTailedFile removes the file only if its name still refers to the file
+// that was tailed, so a file recreated under the same name is kept.
+func (ts *tailerSrc) removeTailedFile(drained bool) {
+	name := ts.tailer.Filename
+	if ts.tailer.Abandoned() {
+		log.Printf("W! [logfile] Skipping auto removal of %v: file was deleted before it was fully tailed", name)
+		return
+	}
+	if !drained || !ts.tailer.StoppedAtEOF() {
+		log.Printf("I! [logfile] Skipping auto removal of %v: file was not tailed to the end", name)
+		return
+	}
+	opened := ts.tailer.OpenedFileInfo()
+	current, err := os.Stat(name)
+	switch {
+	case opened == nil:
+		log.Printf("W! [logfile] Skipping auto removal of %v: tailed file identity is unknown", name)
+		return
+	case errors.Is(err, os.ErrNotExist):
+		log.Printf("D! [logfile] Skipping auto removal of %v: file no longer exists", name)
+		return
+	case err != nil:
+		log.Printf("W! [logfile] Skipping auto removal of %v: %v", name, err)
+		return
+	case !os.SameFile(opened, current):
+		log.Printf("I! [logfile] Skipping auto removal of %v: name now refers to a different file", name)
+		return
+	}
+	if err := fileopen.Remove(name, ts.tailer.LinkMode); err != nil {
+		log.Printf("W! [logfile] Failed to auto remove file %v: %v", name, err)
+	} else {
+		log.Printf("I! [logfile] Successfully removed file %v with auto_removal feature", name)
 	}
 }

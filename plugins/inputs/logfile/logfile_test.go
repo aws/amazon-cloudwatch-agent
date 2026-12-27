@@ -4,7 +4,9 @@
 package logfile
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -191,6 +193,41 @@ func TestCompressedFile(t *testing.T) {
 	assert.True(t, compressed, "This should be a compressed file.")
 }
 
+func TestCompressedFileBuiltInSuffixes(t *testing.T) {
+	for _, suffix := range []string{".tar", ".zst", ".gz", ".zip", ".bz2", ".rar"} {
+		assert.True(t, isCompressedFile("/tmp/logfile.log"+suffix), suffix)
+	}
+	for _, name := range []string{"/tmp/logfile.log", "/tmp/logfile.log.GZ", "/tmp/logfile.gz.log", "/tmp/logfile"} {
+		assert.False(t, isCompressedFile(name), name)
+	}
+}
+
+func TestRegisterCompressedSuffix(t *testing.T) {
+	t.Cleanup(func() {
+		delete(compressedSuffixes, ".foo")
+		delete(compressedSuffixes, ".bar")
+	})
+
+	assert.False(t, isCompressedFile("/tmp/logfile.log.foo"))
+	RegisterCompressedSuffix(".foo")
+	assert.True(t, isCompressedFile("/tmp/logfile.log.foo"))
+	assert.True(t, isCompressedFile("/tmp/logfile.2024-01-01-00.foo"))
+	assert.True(t, isCompressedFile("/tmp/logfile.2024-01-01-00.baz.foo"))
+	assert.False(t, isCompressedFile("/tmp/logfile.log.baz"))
+	assert.True(t, isCompressedFile("/tmp/logfile.log.gz"))
+
+	RegisterCompressedSuffix(".BAR")
+	assert.True(t, isCompressedFile("/tmp/logfile.log.bar"))
+}
+
+func TestRegisterCompressedSuffixInvalid(t *testing.T) {
+	n := len(compressedSuffixes)
+	for _, suffix := range []string{"", ".", "foo", "FOO", ".baz.foo", "a/b", ".a/b", "foo."} {
+		assert.Panics(t, func() { RegisterCompressedSuffix(suffix) }, suffix)
+	}
+	assert.Len(t, compressedSuffixes, n)
+}
+
 func TestMultipleFilesForSameConfig(t *testing.T) {
 	multilineWaitPeriod = 10 * time.Millisecond
 
@@ -368,11 +405,12 @@ func makeTempFile(t *testing.T, prefix string) *os.File {
 // getLogSrc returns a LogSrc from the given LogFile, and the channel for output.
 // Verifies 1 and only 1 LogSrc is discovered.
 func getLogSrc(t *testing.T, logFile *LogFile) (*logs.LogSrc, chan logs.LogEvent) {
-	start := time.Now()
+	// Verify FindLogSrc discovers exactly one source. (No wall-clock latency
+	// assertion here: FindLogSrc runs synchronously and is fast, but this helper
+	// is also called from a goroutine that runs while another writes 1M lines, so
+	// a timing bound would measure runner contention, not FindLogSrc. A genuine
+	// block/hang is caught by the package test timeout.)
 	logSources := logFile.FindLogSrc()
-	duration := time.Since(start)
-	// LogFile.FindLogSrc() should not block.
-	require.Less(t, duration, time.Millisecond*100)
 	require.Equal(t, 1, len(logSources), "FindLogSrc() expected 1, got %d", len(logSources))
 	logSource := logSources[0]
 	evts := make(chan logs.LogEvent)
@@ -430,8 +468,14 @@ func createWriteRead(t *testing.T, prefix string, logFile *LogFile, done chan bo
 			require.Fail(t, "timeout waiting for child")
 		}
 		t.Log("Verify 1st temp file was auto deleted.")
-		_, err := os.Open(file.Name())
-		assert.True(t, os.IsNotExist(err))
+		// Deletion happens asynchronously once the old file is read to EOF, so poll
+		// for it rather than checking once. Use os.Stat, not os.Open: on Windows an
+		// open handle lacks FILE_SHARE_DELETE, so it would make the one-shot
+		// os.Remove in tailerSrc.cleanUp fail and the file would never be deleted.
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(file.Name())
+			return errors.Is(err, fs.ErrNotExist)
+		}, 10*time.Second, 50*time.Millisecond, "1st temp file should be auto-deleted after being read to EOF")
 	}
 }
 
@@ -772,7 +816,7 @@ func TestLogsFileWithRangeNoGaps(t *testing.T) {
 	stateFile, err := os.OpenFile(stateFileName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	require.NoError(t, err)
 	// The ranges here are to mimic log lines that have already been sent
-	stateFile.WriteString("19\ntest\n0-19")
+	stateFile.WriteString("19\n" + tmpfile.Name() + "\n0-19")
 	defer os.Remove(stateFileName)
 
 	_, err = tmpfile.WriteString(logEntryString)
@@ -824,7 +868,7 @@ func TestLogsFileWithRangeGaps(t *testing.T) {
 	stateFile, err := os.OpenFile(stateFileName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	require.NoError(t, err)
 	// The ranges here are to mimic log lines that have already been sent
-	stateFile.WriteString("19\ntest\n0-6,14-19")
+	stateFile.WriteString("19\n" + tmpfile.Name() + "\n0-6,14-19")
 	defer os.Remove(stateFileName)
 
 	_, err = tmpfile.WriteString(logEntryString)
@@ -894,7 +938,7 @@ func TestLogsFileWithEOFRangeGaps(t *testing.T) {
 	require.NoError(t, err)
 	// The ranges here are to mimic log lines that have already been sent
 	// along with an invalid range
-	stateFile.WriteString("200\ntest\n0-6,100-200")
+	stateFile.WriteString("200\n" + tmpfile.Name() + "\n0-6,100-200")
 	defer os.Remove(stateFileName)
 
 	_, err = tmpfile.WriteString(logEntryString)

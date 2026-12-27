@@ -39,12 +39,18 @@ const (
 	CWOtelConfigContent         = "CW_OTEL_CONFIG_CONTENT"
 	CWAgentMergedOtelConfig     = "CWAGENT_MERGED_OTEL_CONFIG"
 	CWAgentLogsBackpressureMode = "CWAGENT_LOGS_BACKPRESSURE_MODE"
+	CWAgentFollowSymlinks       = "CWAGENT_FOLLOW_SYMLINKS"
 	SystemMetricsEnabled        = "SYSTEM_METRICS_ENABLED"
 	OtelCIVersion               = "OTEL_CI_VERSION"
 
 	// confused deputy prevention related headers
 	AmzSourceAccount = "AMZ_SOURCE_ACCOUNT" // populates the "x-amz-source-account" header
 	AmzSourceArn     = "AMZ_SOURCE_ARN"     // populates the "x-amz-source-arn" header
+)
+
+const (
+	CWAGENT_CONFIG_USER_SEEDED   = "CWAGENT_CONFIG_USER_SEEDED"   //nolint:revive
+	CWAGENT_CONFIG_USER_MISMATCH = "CWAGENT_CONFIG_USER_MISMATCH" //nolint:revive
 )
 
 const (
@@ -103,4 +109,8 @@ func IsRunningInGKE() bool {
 
 func GetLogsBackpressureMode() string {
 	return os.Getenv(CWAgentLogsBackpressureMode)
+}
+
+func GetFollowSymlinks() string {
+	return os.Getenv(CWAgentFollowSymlinks)
 }

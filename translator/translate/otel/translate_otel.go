@@ -12,15 +12,18 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/configtelemetry"
 	"go.opentelemetry.io/collector/confmap"
-	"go.opentelemetry.io/collector/confmap/xconfmap"
+	"go.opentelemetry.io/collector/featuregate"
 	"go.opentelemetry.io/collector/otelcol"
 	"go.opentelemetry.io/collector/pipeline"
+	"go.opentelemetry.io/collector/pipeline/xpipeline"
 	"go.opentelemetry.io/collector/service"
+	servicepipelines "go.opentelemetry.io/collector/service/pipelines"
 	"go.opentelemetry.io/collector/service/telemetry/otelconftelemetry"
 	otelconfig "go.opentelemetry.io/contrib/otelconf/v0.3.0"
 	"go.uber.org/multierr"
 	"go.uber.org/zap/zapcore"
 
+	"github.com/aws/amazon-cloudwatch-agent/internal/featuregates"
 	"github.com/aws/amazon-cloudwatch-agent/translator/context"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/agent"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/common"
@@ -151,12 +154,26 @@ func translateInternal(jsonConfig interface{}, os string, validate bool) (*otelc
 	if err = build(conf, cfg, pipelines.Translators); err != nil {
 		return nil, fmt.Errorf("unable to build components in pipeline: %w", err)
 	}
+	if hasProfilesPipeline(pipelines.Pipelines) {
+		if err = featuregates.Enable(featuregate.GlobalRegistry(), featuregates.ProfilesSupportGateID); err != nil {
+			return nil, fmt.Errorf("unable to enable %s feature gate: %w", featuregates.ProfilesSupportGateID, err)
+		}
+	}
 	if validate {
-		if err = xconfmap.Validate(cfg); err != nil {
+		if err = confmap.Validate(cfg); err != nil {
 			return nil, fmt.Errorf("invalid otel config: %w", err)
 		}
 	}
 	return cfg, nil
+}
+
+func hasProfilesPipeline(cfg servicepipelines.Config) bool {
+	for id := range cfg {
+		if id.Signal() == xpipeline.SignalProfiles {
+			return true
+		}
+	}
+	return false
 }
 
 // hasSigv4auth reports whether a sigv4auth extension is present, i.e. some pipeline will consume the oidctoken file.
@@ -206,9 +223,9 @@ func getSelfTelemetryConfig(conf *confmap.Conf) otelconftelemetry.MetricsConfig 
 // getSelfTelemetryResource tags all self telemetry with the node name via the collector's own
 // resource mechanism. The env ref is expanded per pod by the config provider's expandconverter, so
 // the same generated config yields a distinct node label on every node with no per-pod rendering.
-func getSelfTelemetryResource(conf *confmap.Conf) map[string]*string {
+func getSelfTelemetryResource(conf *confmap.Conf) otelconftelemetry.ResourceConfig {
 	if !selftelemetry.Enabled(conf) {
-		return nil
+		return otelconftelemetry.ResourceConfig{}
 	}
 	// NodeName = per-host identity: K8s uses the K8S_NODE_NAME env ref; off-K8s the EC2 {instance_id},
 	// falling back to {hostname} when not on EC2 so non-EC2 hosts don't collide on i-UNKNOWN.
@@ -220,7 +237,9 @@ func getSelfTelemetryResource(conf *confmap.Conf) map[string]*string {
 			nodeName = translateutil.ResolvePlaceholder("{hostname}", md)
 		}
 	}
-	return map[string]*string{selftelemetry.NodeNameLabel: &nodeName}
+	var res otelconftelemetry.ResourceConfig
+	res.Attributes = []otelconfig.AttributeNameValue{{Name: selftelemetry.NodeNameLabel, Value: nodeName}}
+	return res
 }
 
 // parseAgentLogLevel returns the logging level from the JSON config, or the

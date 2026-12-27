@@ -239,9 +239,9 @@ cwa_config() {
           echo "Configuration validation second phase succeeded"
           echo "Configuration validation succeeded"
 
-          chmod ug+rw "${TOML}"
-          if [ -f "${OTEL_YAML}" ]; then
-               chmod ug+rw "${OTEL_YAML}"
+          if ! chmodCommand=$("${CMDDIR}/config-downloader" --chmod-generated); then
+               echo "${chmodCommand}"
+               exit 1
           fi
 
           # for translator:
@@ -270,6 +270,16 @@ cwa_config() {
           fi
 
      fi
+
+     user_action='commit'
+     if [ "${config_location}" = "${ALL_CONFIG}" ]; then
+          user_action='remove-all'
+     fi
+     if ! runUserCommand=$("${CMDDIR}/config-downloader" --user-action "${user_action}"); then
+          echo "${runUserCommand}"
+          exit 1
+     fi
+     echo "${runUserCommand}"
 
      if [ "${restart}" = 'true' ]; then
           cwa_stop

@@ -11,6 +11,10 @@ import (
 )
 
 func (tail *Tail) isFileDeleted() bool {
+	if !tail.fdMu.TryLock() {
+		return false
+	}
+	defer tail.fdMu.Unlock()
 	if tail.file == nil {
 		return false
 	}

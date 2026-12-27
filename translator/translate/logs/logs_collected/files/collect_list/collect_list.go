@@ -5,10 +5,10 @@ package collect_list
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 
+	"github.com/aws/amazon-cloudwatch-agent/internal/util/translatedconfig"
 	"github.com/aws/amazon-cloudwatch-agent/translator"
 	"github.com/aws/amazon-cloudwatch-agent/translator/context"
 	"github.com/aws/amazon-cloudwatch-agent/translator/jsonconfig/mergeJsonRule"
@@ -115,7 +115,7 @@ func outputLogConfig(logConfigs []interface{}) {
 		Region:     agent.Global_Config.Region,
 	}
 	if bytes, err := json.Marshal(outputFile); err == nil {
-		os.WriteFile(outputLogConfigFilePath, bytes, 0644)
+		_ = translatedconfig.WriteFile(outputLogConfigFilePath, bytes, 0644)
 	}
 }
 

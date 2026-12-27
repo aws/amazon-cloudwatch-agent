@@ -9,7 +9,6 @@ package wineventlog
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"unsafe"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows/svc/eventlog"
 
 	"github.com/aws/amazon-cloudwatch-agent/internal/logscommon"
@@ -383,20 +383,15 @@ func createMockEventRecords(recordIds ...int) []*MockEventRecord {
 
 func newTestEventLogWithState(t *testing.T, name string, levels []string, rl state.RangeList) (*windowsEventLog, string) {
 	t.Helper()
-	tempDir := t.TempDir()
-	file, _ := os.CreateTemp(tempDir, "")
-	content := fmt.Sprintf("%d\n%s\n%s", rl.Last().EndOffset(), name, marshalRangeList(rl))
-	file.WriteString(content)
-	file.Close()
-
-	manager := state.NewFileRangeManager(state.ManagerConfig{
-		StateFileDir:      tempDir,
-		StateFilePrefix:   "",
-		Name:              filepath.Base(file.Name()),
+	cfg := state.ManagerConfig{
+		StateFileDir:      t.TempDir(),
+		Name:              name,
 		MaxPersistedItems: 10,
-	})
+	}
+	content := fmt.Sprintf("%d\n%s\n%s", rl.Last().EndOffset(), name, marshalRangeList(rl))
+	require.NoError(t, os.WriteFile(cfg.StateFilePath(), []byte(content), state.FileMode))
 	return NewEventLog(name, levels, EVENTIDS, FILTERS, GROUP_NAME, STREAM_NAME, RENDER_FMT, DEST,
-		manager, BATCH_SIZE, RETENTION, LOG_GROUP_CLASS), file.Name()
+		state.NewFileRangeManager(cfg), BATCH_SIZE, RETENTION, LOG_GROUP_CLASS), cfg.StateFilePath()
 }
 
 func newTestEventLog(t *testing.T, name string, levels []string, eventids []int) *windowsEventLog {

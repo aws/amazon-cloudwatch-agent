@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 	telegraf "github.com/influxdata/telegraf/config"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/awsemfexporter"
-	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/jmxreceiver"
+	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/otelcol"
 	"go.uber.org/atomic"
 	"golang.org/x/exp/maps"
@@ -23,6 +23,7 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent/internal/util/collections"
 	"github.com/aws/amazon-cloudwatch-agent/internal/version"
 	"github.com/aws/amazon-cloudwatch-agent/receiver/adapter"
+	"github.com/aws/amazon-cloudwatch-agent/receiver/jmxreceiver"
 	"github.com/aws/amazon-cloudwatch-agent/translator/translate/otel/common"
 )
 
@@ -33,6 +34,9 @@ const (
 	flagEnhancedContainerInsights = "enhanced_container_insights"
 	flagSELinux                   = "selinux"
 	flagROSA                      = "rosa"
+	flagConfigUserSeed            = "config_user_seed"
+	flagConfigUserRecorded        = "config_user_recorded"
+	flagConfigUserMismatch        = "config_user_mismatch"
 	separator                     = " "
 
 	typeInputs     = "inputs"
@@ -44,7 +48,29 @@ const (
 var (
 	singleton UserAgent
 	once      sync.Once
+
+	// legacyTypeNames maps component types renamed upstream to the names
+	// reported before the rename.
+	legacyTypeNames = map[string]string{
+		"cumulative_to_delta":     "cumulativetodelta",
+		"delta_to_cumulative":     "deltatocumulative",
+		"delta_to_rate":           "deltatorate",
+		"host_metrics":            "hostmetrics",
+		"kubelet_stats":           "kubeletstats",
+		"metrics_transform":       "metricstransform",
+		"prometheus_remote_write": "prometheusremotewrite",
+		"resource_detection":      "resourcedetection",
+		"span_metrics":            "spanmetrics",
+	}
 )
+
+func reportedName(t component.Type) string {
+	name := t.String()
+	if legacy, ok := legacyTypeNames[name]; ok {
+		return legacy
+	}
+	return name
+}
 
 type UserAgent interface {
 	SetComponents(otelCfg *otelcol.Config, telegrafCfg *telegraf.Config)
@@ -101,7 +127,7 @@ func (ua *userAgent) SetComponents(otelCfg *otelcol.Config, telegrafCfg *telegra
 	for _, pipeline := range otelCfg.Service.Pipelines {
 		for _, receiver := range pipeline.Receivers {
 			// trim the adapter prefix from adapted Telegraf plugins
-			name := strings.TrimPrefix(receiver.Type().String(), adapter.TelegrafPrefix)
+			name := strings.TrimPrefix(reportedName(receiver.Type()), adapter.TelegrafPrefix)
 			ua.inputs.Add(name)
 			if name == common.JmxKey {
 				cfg, ok := otelCfg.Receivers[receiver].(*jmxreceiver.Config)
@@ -115,10 +141,10 @@ func (ua *userAgent) SetComponents(otelCfg *otelcol.Config, telegrafCfg *telegra
 			}
 		}
 		for _, processor := range pipeline.Processors {
-			ua.processors.Add(processor.Type().String())
+			ua.processors.Add(reportedName(processor.Type()))
 		}
 		for _, exporter := range pipeline.Exporters {
-			ua.outputs.Add(exporter.Type().String())
+			ua.outputs.Add(reportedName(exporter.Type()))
 			if exporter.Type().String() == "awsemf" {
 				cfg, ok := otelCfg.Exporters[exporter].(*awsemfexporter.Config)
 				if ok {
@@ -137,6 +163,17 @@ func (ua *userAgent) SetComponents(otelCfg *otelcol.Config, telegrafCfg *telegra
 
 	if !ua.isRoot {
 		ua.inputs.Add(flagRunAsUser)
+	}
+
+	switch os.Getenv(envconfig.CWAGENT_CONFIG_USER_SEEDED) {
+	case "true":
+		ua.feature.Add(flagConfigUserSeed)
+	case "false":
+		ua.feature.Add(flagConfigUserRecorded)
+	}
+	if os.Getenv(envconfig.CWAGENT_CONFIG_USER_MISMATCH) == "true" {
+		ua.feature.Add(flagConfigUserMismatch)
+		agent.UsageFlags().Set(agent.FlagConfigUserMismatch)
 	}
 
 	// Add ipv6 feature flag if dualstack endpoint is enabled

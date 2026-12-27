@@ -14,4 +14,6 @@ var DownloaderFlags = map[string]cmdwrapper.Flag{
 	"config":          {DefaultValue: "", Description: "Please provide the common-config file"},
 	"multi-config":    {DefaultValue: "default", Description: "valid values: default, append, remove"},
 	"dualstack":       {DefaultValue: "false", Description: "Use dual-stack endpoints for AWS API calls for config-downloader", IsBool: true},
+	"user-action":     {DefaultValue: "", Description: "Internal, used by amazon-cloudwatch-agent-ctl: commit, remove-all"},
+	"chmod-generated": {DefaultValue: "false", Description: "Internal, used by amazon-cloudwatch-agent-ctl: add ug+rw to the generated TOML and YAML", IsBool: true},
 }
