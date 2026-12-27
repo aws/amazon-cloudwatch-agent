@@ -57,6 +57,15 @@ func TestTimestampRegexRule(t *testing.T) {
 				value: "(\\w{3} \\s{0,1}\\d{1,2} \\d{2}:\\d{2}:\\d{2})",
 			},
 		},
+		"WithFullMonthWord": {
+			input: map[string]interface{}{
+				"timestamp_format": "%B %d %H:%M:%S",
+			},
+			want: &want{
+				key:   "timestamp_regex",
+				value: "((?i:January|February|March|April|May|June|July|August|September|October|November|December) \\s{0,1}\\d{1,2} \\d{2}:\\d{2}:\\d{2})",
+			},
+		},
 		"WithYearAsTwoDigits": {
 			input: map[string]interface{}{
 				"timestamp_format": "%b %-d %y %H:%M:%S",
