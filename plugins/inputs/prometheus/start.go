@@ -29,7 +29,6 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
 	"github.com/oklog/run"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
@@ -46,6 +45,8 @@ import (
 	promRuntime "github.com/prometheus/prometheus/util/runtime"
 	"k8s.io/klog/v2"
 	"k8s.io/klog/v2/klogr"
+
+	"github.com/aws/amazon-cloudwatch-agent/cfg/envconfig"
 )
 
 var (
