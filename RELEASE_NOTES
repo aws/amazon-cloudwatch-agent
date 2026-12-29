@@ -1,4 +1,14 @@
 ========================================================================
+Amazon CloudWatch Agent 1.300076.1 (2026-12-29)
+========================================================================
+Enhancements:
+* [Agent] Build the agent with Go 1.27.5
+* [Agent] Upgrade golang.org/x/net to v0.64.0
+
+Bug Fixes:
+* [Logs] Collect log files through a symlink whose owner has no user entry, such as in the agent container image, when the link owner owns the target file
+
+========================================================================
 Amazon CloudWatch Agent 1.300076.0 (2026-12-09)
 ========================================================================
 New Features:
