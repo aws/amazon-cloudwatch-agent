@@ -117,8 +117,8 @@ func (sd *ServiceDiscovery) validateConfig() bool {
 		return false
 	}
 
-	_, err := time.ParseDuration(sd.Config.Frequency)
-	if err != nil {
+	frequency, err := time.ParseDuration(sd.Config.Frequency)
+	if err != nil || frequency <= 0 {
 		log.Printf("E! Invalid ECS service discovery frequency: %v.\n", sd.Config.Frequency)
 		return false
 	}
