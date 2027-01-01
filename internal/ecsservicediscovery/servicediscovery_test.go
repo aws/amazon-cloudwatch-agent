@@ -44,19 +44,23 @@ func Test_StartECSServiceDiscovery_NoServiceDiscovery(t *testing.T) {
 }
 
 func Test_StartECSServiceDiscovery_BadFrequency(t *testing.T) {
-	var wg sync.WaitGroup
-	config := ServiceDiscoveryConfig{
-		TargetCluster:       "test",
-		TargetClusterRegion: "us-east-1",
-		Frequency:           "xyz",
-		DockerLabel: &DockerLabelConfig{
-			PortLabel: "TARGET_LABEL",
-		},
+	for _, frequency := range []string{"xyz", "0s", "-5s", "0"} {
+		t.Run(frequency, func(t *testing.T) {
+			var wg sync.WaitGroup
+			config := ServiceDiscoveryConfig{
+				TargetCluster:       "test",
+				TargetClusterRegion: "us-east-1",
+				Frequency:           frequency,
+				DockerLabel: &DockerLabelConfig{
+					PortLabel: "TARGET_LABEL",
+				},
+			}
+			p := &ServiceDiscovery{Config: &config}
+			wg.Add(1)
+			StartECSServiceDiscovery(p, nil, &wg)
+			assert.Equal(t, 0, len(p.clusterProcessors))
+		})
 	}
-	p := &ServiceDiscovery{Config: &config}
-	wg.Add(1)
-	StartECSServiceDiscovery(p, nil, &wg)
-	assert.Equal(t, 0, len(p.clusterProcessors))
 }
 
 func Test_StartECSServiceDiscovery_BadClusterConfig(t *testing.T) {
