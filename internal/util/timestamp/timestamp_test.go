@@ -4,6 +4,7 @@
 package timestamp
 
 import (
+	"regexp"
 	"testing"
 	"time"
 
@@ -65,6 +66,49 @@ func TestBuildRegex(t *testing.T) {
 func TestBuildRegex_EscapesSpecialChars(t *testing.T) {
 	result := BuildRegex("%Y.%m.%d")
 	assert.Equal(t, `\d{4}\.\s{0,1}\d{1,2}\.\s{0,1}\d{1,2}`, result)
+}
+
+func TestBuildRegex_FullMonthName(t *testing.T) {
+	formats := []struct {
+		format   string
+		goLayout string
+	}{
+		{format: "%B %d %Y %H:%M:%S", goLayout: "January 02 2006 15:04:05"},
+		{format: "%d %B %Y %H:%M:%S", goLayout: "02 January 2006 15:04:05"},
+	}
+	for month := time.January; month <= time.December; month++ {
+		t.Run(month.String(), func(t *testing.T) {
+			want := time.Date(2024, month, 2, 7, 10, 6, 0, time.UTC)
+			for _, f := range formats {
+				input := want.Format(f.goLayout)
+				matched := regexp.MustCompile(BuildRegex(f.format)).FindString("INFO " + input + " message")
+				assert.Equal(t, input, matched, "format=%q", f.format)
+				parsed, err := time.Parse(BuildLayout(f.format), matched)
+				if assert.NoError(t, err, "format=%q", f.format) {
+					assert.Equal(t, want, parsed)
+				}
+			}
+		})
+	}
+}
+
+func TestBuildRegex_FullMonthNameInText(t *testing.T) {
+	re := regexp.MustCompile(BuildRegex("%B %d %H:%M:%S"))
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "AfterUnderscore", input: "app_January 03 07:10:06 message", want: "January 03 07:10:06"},
+		{name: "UpperCase", input: "JANUARY 03 07:10:06 message", want: "JANUARY 03 07:10:06"},
+		{name: "OtherWord", input: "retry 12 07:10:06 message", want: ""},
+		{name: "OtherWordWithSevenLetters", input: "attempt 12 07:10:06 message", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, re.FindString(tt.input))
+		})
+	}
 }
 
 func TestBuildLayout(t *testing.T) {

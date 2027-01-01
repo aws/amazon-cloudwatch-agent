@@ -13,7 +13,7 @@ Based on https://golang.org/src/time/format.go and http://strftime.org/
 
 Directive | Go layout   | Regex              | Meaning
 ----------|-------------|--------------------|---------
-%B        | January     | \w{7}              | Full month name
+%B        | January     | (?i:January|...)   | Full month name
 %b        | Jan         | \w{3}              | Abbreviated month name
 %-m       | 1           | \s{0,1}\d{1,2}     | Month (no leading zero)
 %m        | 01          | \s{0,1}\d{1,2}     | Month (zero-padded)
@@ -38,7 +38,7 @@ Directive | Go layout   | Regex              | Meaning
 
 // FormatRegexMap maps strftime directives to regex patterns for timestamp extraction.
 var FormatRegexMap = map[string]string{
-	"%B":  `\w{7}`,
+	"%B":  `(?i:January|February|March|April|May|June|July|August|September|October|November|December)`,
 	"%b":  `\w{3}`,
 	"%-m": `\s{0,1}\d{1,2}`,
 	"%m":  `\s{0,1}\d{1,2}`,
